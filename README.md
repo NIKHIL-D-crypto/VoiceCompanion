@@ -8,6 +8,7 @@ A first Android foundation for the voice-first companion project.
 - Text input and conversation bubbles
 - Tap-to-talk speech recognition using Android's speech service
 - Text-to-speech playback
+- Voice check: shows what speech input and output this phone supports (used for offline testing)
 - GitHub Actions workflow to build a debug APK
 
 ## Important: AI is not connected yet
