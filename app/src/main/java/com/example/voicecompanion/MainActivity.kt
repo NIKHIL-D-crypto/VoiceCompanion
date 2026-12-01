@@ -24,8 +24,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -46,20 +48,25 @@ private data class ChatMessage(val text: String, val fromUser: Boolean)
 
 class MainActivity : ComponentActivity() {
     private var tts: TextToSpeech? = null
+    @Volatile private var ttsReady = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this) { status ->
-            if (status == TextToSpeech.SUCCESS) {
+            ttsReady = status == TextToSpeech.SUCCESS
+            if (ttsReady) {
                 tts?.language = Locale.getDefault()
             }
         }
         setContent {
             MaterialTheme {
                 CompanionScreen(
+                    // speak() only reports whether the engine accepted the text; false means text-only mode.
                     speak = { text ->
-                        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "companion_reply")
-                    }
+                        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "companion_reply") == TextToSpeech.SUCCESS
+                    },
+                    stopSpeaking = { tts?.stop() },
+                    voiceReport = { voiceCheck(this@MainActivity, tts, ttsReady) }
                 )
             }
         }
@@ -72,18 +79,47 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun speechErrorMessage(code: Int): String = when (code) {
+    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+        "I didn't catch that. Tap Talk and try again."
+    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+        "Microphone permission is missing. Allow it in Settings > Apps > Voice Companion."
+    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER ->
+        "The speech service could not reach the internet. You can type instead. Offline speech is checked in the next step."
+    SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
+        "The speech service is busy. Wait a moment and try again."
+    SpeechRecognizer.ERROR_AUDIO ->
+        "Microphone problem. Check that no other app is using it."
+    SpeechRecognizer.ERROR_CLIENT ->
+        "Stopped. Tap Talk to try again."
+    SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
+        "Speech recognition is not available for this language on this phone. Open Voice check for details."
+    else -> "Speech recognition error (code $code). Try again or type a message."
+}
+
 @Composable
-private fun CompanionScreen(speak: (String) -> Unit) {
+private fun CompanionScreen(
+    speak: (String) -> Boolean,
+    stopSpeaking: () -> Unit,
+    voiceReport: () -> String
+) {
     val context = LocalContext.current
     val messages = remember {
         mutableStateListOf(
-            ChatMessage("Hello. Voice interaction is ready to test. My AI brain is not connected yet.", false)
+            ChatMessage(
+                "Hello. Voice interaction is ready to test. My AI brain is not connected yet. Tap Voice check to see what this phone supports.",
+                false
+            )
         )
     }
     var input by remember { mutableStateOf("") }
     var listening by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Ready") }
     var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
+    val listState = rememberLazyListState()
+
+    // Keep the newest message in view; otherwise replies fall off-screen after a few turns.
+    LaunchedEffect(messages.size) { listState.animateScrollToItem(messages.lastIndex) }
 
     fun addUserMessage(text: String) {
         val clean = text.trim()
@@ -92,24 +128,30 @@ private fun CompanionScreen(speak: (String) -> Unit) {
         input = ""
         val reply = "I heard you say: $clean. The conversation AI will be connected in a later step."
         messages.add(ChatMessage(reply, false))
-        speak(reply)
-        status = "Ready"
+        status = if (speak(reply)) "Ready" else "Ready. Voice replies are unavailable, so replies are text only."
+    }
+
+    // The one place that opens the microphone, so every path behaves the same.
+    fun startListening() {
+        val recognizer = speechRecognizer ?: return
+        stopSpeaking() // otherwise the microphone hears the assistant's own voice
+        listening = true
+        status = "Starting microphone…"
+        recognizer.startListening(
+            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+            }
+        )
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            status = "Starting microphone…"
-            speechRecognizer?.startListening(
-                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-                }
-            )
+            startListening()
         } else {
-            status = "Microphone permission was not granted"
+            status = "Microphone permission denied. Type instead, or allow it in Settings > Apps > Voice Companion."
         }
     }
 
@@ -117,27 +159,31 @@ private fun CompanionScreen(speak: (String) -> Unit) {
         if (SpeechRecognizer.isRecognitionAvailable(context)) {
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).also { recognizer ->
                 recognizer.setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) { listening = true; status = "Listening…" }
+                    override fun onReadyForSpeech(params: Bundle?) { status = "Listening…" }
                     override fun onBeginningOfSpeech() { status = "Listening…" }
                     override fun onRmsChanged(rmsdB: Float) {}
                     override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() { listening = false; status = "Processing speech…" }
+                    override fun onEndOfSpeech() { status = "Processing speech…" }
                     override fun onError(error: Int) {
                         listening = false
-                        status = "Speech recognition error. Try again or type a message."
+                        status = speechErrorMessage(error)
                     }
                     override fun onResults(results: Bundle?) {
                         listening = false
                         val result = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                             ?.firstOrNull()
-                        if (result != null) addUserMessage(result) else status = "No speech detected"
+                        if (result.isNullOrBlank()) {
+                            status = "No speech detected. Tap Talk and try again."
+                        } else {
+                            addUserMessage(result)
+                        }
                     }
                     override fun onPartialResults(partialResults: Bundle?) {}
                     override fun onEvent(eventType: Int, params: Bundle?) {}
                 })
             }
         } else {
-            status = "Speech recognition is unavailable on this device"
+            status = "Speech recognition is unavailable on this device. Open Voice check for details."
         }
         onDispose {
             speechRecognizer?.destroy()
@@ -157,6 +203,7 @@ private fun CompanionScreen(speak: (String) -> Unit) {
             }
 
             LazyColumn(
+                state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -174,7 +221,8 @@ private fun CompanionScreen(speak: (String) -> Unit) {
                                 )
                                 .padding(14.dp)
                         ) {
-                            Text(message.text, color = Color.White)
+                            // Selectable so the Voice check text can be copied out of the app.
+                            SelectionContainer { Text(message.text, color = Color.White) }
                         }
                     }
                 }
@@ -202,34 +250,45 @@ private fun CompanionScreen(speak: (String) -> Unit) {
                     onClick = {
                         val recognizer = speechRecognizer
                         if (recognizer == null) {
-                            status = "Speech recognition is unavailable"
+                            status = "Speech recognition is unavailable. Open Voice check for details."
+                        } else if (listening) {
+                            recognizer.cancel()
+                            listening = false
+                            status = "Stopped"
                         } else if (ContextCompat.checkSelfPermission(
                                 context, Manifest.permission.RECORD_AUDIO
                             ) == PackageManager.PERMISSION_GRANTED
                         ) {
-                            status = "Starting microphone…"
-                            recognizer.startListening(
-                                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-                                }
-                            )
+                            startListening()
                         } else {
                             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         }
                     },
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(if (listening) "Listening…" else "Talk")
+                    Text(if (listening) "Stop" else "Talk")
                 }
             }
-            TextButton(
-                onClick = {
-                    val lastReply = messages.lastOrNull { !it.fromUser }?.text
-                    if (lastReply != null) speak(lastReply)
-                },
-                modifier = Modifier.align(Alignment.CenterHorizontally)
-            ) { Text("Replay last voice response", color = Color(0xFF91A7FF)) }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                TextButton(
+                    onClick = {
+                        val lastReply = messages.lastOrNull { !it.fromUser }?.text
+                        if (lastReply != null) speak(lastReply)
+                    }
+                ) { Text("Replay", color = Color(0xFF91A7FF)) }
+                TextButton(
+                    onClick = {
+                        stopSpeaking()
+                        status = "Ready"
+                    }
+                ) { Text("Stop voice", color = Color(0xFF91A7FF)) }
+                TextButton(
+                    onClick = { messages.add(ChatMessage(voiceReport(), false)) }
+                ) { Text("Voice check", color = Color(0xFF91A7FF)) }
+            }
         }
     }
 }
