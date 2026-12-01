@@ -26,3 +26,4 @@ Phase 0 task: record exactly what was built, so any installed APK can be traced 
 | Step | Version | Change |
 |---|---|---|
 | 1 | 0.1.1 (code 2) | Manifest declares speech/TTS services for Android 11+. Specific speech error messages. Stop controls. Voice check. |
+| 2 | 0.1.2 (code 3) | Input switch (Standard / On-device) and language switch for offline testing. Voice check also reports the default recognition service, Malayalam voices, and installed on-device speech languages. |
