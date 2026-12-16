@@ -1,0 +1,73 @@
+package com.example.voicecompanion.engine
+
+/**
+ * What happened when the engine handled a request. The app must only describe a task as done
+ * when the outcome is [SUCCESS]; every other outcome means nothing was changed (or the engine
+ * is waiting for the user).
+ */
+enum class Outcome {
+    /** The request was understood and carried out (or there was nothing to do). */
+    SUCCESS,
+
+    /** A detail is missing; the engine asked for it and is waiting for the answer. */
+    NEEDS_INFO,
+
+    /** A consequential action is waiting for an explicit yes or no. */
+    NEEDS_CONFIRMATION,
+
+    /** The request was understood but could not be completed. Nothing was changed. */
+    FAILED,
+
+    /** The request is not something the engine can do. Nothing was changed. */
+    UNSUPPORTED,
+}
+
+/** [text] is shown in the chat; [spoken] is read aloud (it can be worded for the ear). */
+data class EngineReply(
+    val outcome: Outcome,
+    val text: String,
+    val spoken: String = text,
+)
+
+data class Note(val id: Long, val text: String, val createdAtMillis: Long)
+
+/** Local note storage. Implementations must report real failures instead of pretending. */
+interface NoteStore {
+    /** Notes, oldest first. */
+    fun all(): List<Note>
+
+    /** Returns the saved note, or null if it could not be saved. */
+    fun add(text: String, createdAtMillis: Long): Note?
+
+    /** Returns how many notes were deleted, or null if deleting failed. */
+    fun clear(): Int?
+}
+
+/** One countdown timer at a time. All calls happen on the main thread. */
+interface TimerService {
+    val isRunning: Boolean
+
+    /** Returns false if the timer could not be started (for example one is already running). */
+    fun start(seconds: Long, onFinished: () -> Unit): Boolean
+
+    /** Returns true if a running timer was cancelled. */
+    fun cancel(): Boolean
+
+    /** Whole seconds left, or null when no timer is running. */
+    fun remainingSeconds(): Long?
+}
+
+/** The few preferences the command engine can change. */
+interface Settings {
+    var voiceReplies: Boolean
+
+    /** Text-to-speech speed multiplier, between [MIN_SPEECH_RATE] and [MAX_SPEECH_RATE]. */
+    var speechRate: Float
+
+    companion object {
+        const val MIN_SPEECH_RATE = 0.5f
+        const val MAX_SPEECH_RATE = 2.0f
+        const val DEFAULT_SPEECH_RATE = 1.0f
+        const val SPEECH_RATE_STEP = 0.25f
+    }
+}
