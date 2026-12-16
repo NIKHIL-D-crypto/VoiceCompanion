@@ -43,16 +43,28 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.voicecompanion.engine.CommandEngine
+import com.example.voicecompanion.engine.EngineReply
+import java.time.Clock
 import java.util.Locale
 
-private data class ChatMessage(val text: String, val fromUser: Boolean)
+private data class ChatMessage(val text: String, val fromUser: Boolean, val spoken: String? = null)
 
 class MainActivity : ComponentActivity() {
     private var tts: TextToSpeech? = null
     @Volatile private var ttsReady = false
+    private lateinit var settings: PrefsSettings
+    private lateinit var engine: CommandEngine
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        settings = PrefsSettings(applicationContext)
+        engine = CommandEngine(
+            clock = Clock.systemDefaultZone(),
+            notes = PrefsNoteStore(applicationContext),
+            timers = HandlerTimerService(),
+            settings = settings,
+        )
         tts = TextToSpeech(this) { status ->
             ttsReady = status == TextToSpeech.SUCCESS
             if (ttsReady) {
@@ -62,8 +74,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 CompanionScreen(
+                    engine = engine,
+                    voiceRepliesOn = { settings.voiceReplies },
                     // speak() only reports whether the engine accepted the text; false means text-only mode.
                     speak = { text ->
+                        // The speed can be changed by voice command, so apply it before every utterance.
+                        tts?.setSpeechRate(settings.speechRate)
                         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "companion_reply") == TextToSpeech.SUCCESS
                     },
                     stopSpeaking = { tts?.stop() },
@@ -74,6 +90,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        engine.shutdown()
         tts?.stop()
         tts?.shutdown()
         super.onDestroy()
@@ -100,6 +117,8 @@ private fun speechErrorMessage(code: Int): String = when (code) {
 
 @Composable
 private fun CompanionScreen(
+    engine: CommandEngine,
+    voiceRepliesOn: () -> Boolean,
     speak: (String) -> Boolean,
     stopSpeaking: () -> Unit,
     voiceReport: () -> String
@@ -108,7 +127,7 @@ private fun CompanionScreen(
     val messages = remember {
         mutableStateListOf(
             ChatMessage(
-                "Hello. Voice interaction is ready to test. My AI brain is not connected yet. Tap Voice check to see what this phone supports.",
+                "Hello. I can tell the time and date, do simple maths, keep notes and run a timer, all without internet. Say or type \"help\" for examples. My AI brain is not connected yet.",
                 false
             )
         )
@@ -129,14 +148,32 @@ private fun CompanionScreen(
     // Keep the newest message in view; otherwise replies fall off-screen after a few turns.
     LaunchedEffect(messages.size) { listState.animateScrollToItem(messages.lastIndex) }
 
+    // Speaks a reply unless the user has muted voice replies, and returns the status line to show.
+    fun speakReply(reply: EngineReply): String {
+        if (!voiceRepliesOn()) {
+            stopSpeaking()
+            return "Ready. Voice replies are off (say \"unmute\" to turn them on)."
+        }
+        return if (speak(reply.spoken)) "Ready" else "Ready. Voice replies are unavailable, so replies are text only."
+    }
+
     fun addUserMessage(text: String) {
         val clean = text.trim()
         if (clean.isEmpty()) return
         messages.add(ChatMessage(clean, true))
         input = ""
-        val reply = "I heard you say: $clean. The conversation AI will be connected in a later step."
-        messages.add(ChatMessage(reply, false))
-        status = if (speak(reply)) "Ready" else "Ready. Voice replies are unavailable, so replies are text only."
+        val reply = engine.handle(clean)
+        messages.add(ChatMessage(reply.text, false, reply.spoken))
+        status = speakReply(reply)
+    }
+
+    // Things that happen later, such as a timer finishing, arrive here while the app is open.
+    DisposableEffect(engine) {
+        engine.asyncListener = { reply ->
+            messages.add(ChatMessage(reply.text, false, reply.spoken))
+            if (!listening) status = speakReply(reply)
+        }
+        onDispose { engine.asyncListener = null }
     }
 
     // The one place that opens the microphone, so every path behaves the same.
@@ -297,7 +334,8 @@ private fun CompanionScreen(
             ) {
                 TextButton(
                     onClick = {
-                        val lastReply = messages.lastOrNull { !it.fromUser }?.text
+                        val last = messages.lastOrNull { !it.fromUser }
+                        val lastReply = last?.spoken ?: last?.text
                         if (lastReply != null) speak(lastReply)
                     }
                 ) { Text("Replay", color = Color(0xFF91A7FF)) }

@@ -27,3 +27,13 @@ Phase 0 task: record exactly what was built, so any installed APK can be traced 
 |---|---|---|
 | 1 | 0.1.1 (code 2) | Manifest declares speech/TTS services for Android 11+. Specific speech error messages. Stop controls. Voice check. |
 | 2 | 0.1.2 (code 3) | Input switch (Standard / On-device) and language switch for offline testing. Voice check also reports the default recognition service, Malayalam voices, and installed on-device speech languages. |
+| 3 | 0.2.0 (code 4) | Offline command engine (Phase 2): time, date, simple maths, notes (read, delete with confirmation), one timer, voice mute and speed. Asks for missing details and never reports a task done unless it was. Placeholder reply removed. Chat survives screen rotation. Unit tests added and run in CI. |
+
+## Known limits at 0.2.0
+
+- Offline speech has still not been verified on the target phone. Run Voice check and the airplane-mode test, then record the results.
+- The timer uses an in-app handler: it may ring late if the phone is asleep and will not ring if Android closes the app. A reliable timer needs AlarmManager or a foreground service.
+- Chat history is lost when the app is closed. It now survives screen rotation. Notes and voice settings are saved.
+- The Language switch affects speech input only; replies and the spoken voice stay in the phone's default language.
+- One timer at a time. Notes can only be deleted all at once.
+- The new Android parts (`MainActivity.kt` changes, `AndroidServices.kt`) were checked without the Android SDK. Confirm the GitHub Actions build is green and try each command on the phone.

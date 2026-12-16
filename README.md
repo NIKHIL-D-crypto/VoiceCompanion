@@ -1,22 +1,43 @@
-# Voice Companion — Android starter
+# Voice Companion — Android prototype
 
-A first Android foundation for the voice-first companion project.
+A voice-first Android companion that works offline for a small set of everyday tasks. Version **0.2.0**.
 
-## Current prototype features
+## What it can do now (no internet needed)
 
-- Kotlin + Jetpack Compose interface
-- Text input and conversation bubbles
-- Tap-to-talk speech recognition using Android's speech service
-- Text-to-speech playback
-- Voice check: shows what speech input and output this phone supports (used for offline testing)
+Type a message or tap **Talk** and say it. The app understands these commands, and tells you honestly when it can't do something:
+
+| Area | Examples |
+|---|---|
+| Time and date | "what time is it", "what's the date" |
+| Maths | "what is 12 times 5", "20 percent of 150", "(2 + 3) × 4" |
+| Notes | "take a note buy milk", "read my notes", "read my last note", "delete my notes" (asks you to confirm) |
+| One timer | "set a timer for 5 minutes", "how much time is left", "cancel the timer" |
+| Voice settings | "mute", "unmute", "speak faster", "speak slower", "speak at normal speed" |
+| Help | "help" |
+
+If a detail is missing ("set a timer"), it asks for it. Anything else gets a clear "I can't do that yet" and changes nothing.
+
+## Other features
+
+- Kotlin + Jetpack Compose interface with conversation bubbles
+- Tap-to-talk speech recognition and text-to-speech playback, with Stop, Replay and Stop voice
+- **Voice check**: shows what speech input and output this phone supports (used for offline testing)
 - Speech input switch (Standard or on-device) and language switch, for offline testing
-- GitHub Actions workflow to build a debug APK
+- Notes and voice settings are stored privately on the phone. Nothing is sent anywhere.
+- GitHub Actions workflow that builds a debug APK and runs the unit tests
 
 ## Important: AI is not connected yet
 
-The current reply is a clearly marked placeholder that repeats what was heard. No online AI provider, API key, custom model, persistent memory, or offline language model is included yet.
+This is a rule-based command engine, not an AI model. No online AI provider, API key, custom model, long-term memory, or language model is included yet. The app declares no `INTERNET` permission.
 
-Speech recognition availability and offline support depend on the Android device and installed speech services. The app requests microphone permission only when Talk is pressed.
+Speech recognition availability and offline support depend on the Android device and installed speech services, and have not yet been verified on the target phone. The app requests microphone permission only when Talk is pressed.
+
+## Known limits (0.2.0)
+
+- The timer works while the app is running. It may ring late if the phone is asleep and will not ring if Android closes the app.
+- The chat history is cleared when the app is closed (it now survives rotating the screen). Notes are kept.
+- The Language switch changes speech input only. Replies are English text, spoken in the phone's default voice.
+- Only one timer at a time, and notes can only be deleted all at once.
 
 ## Build an APK using GitHub Actions
 
@@ -27,7 +48,14 @@ Speech recognition availability and offline support depend on the Android device
 5. Select **Build Android APK** and run the workflow, or push a commit to `main`.
 6. Open the completed workflow run and download the `voice-companion-debug-apk` artifact.
 
-The workflow creates a debug APK. It is for testing, not a signed Play Store release.
+The workflow creates a debug APK. It is for testing, not a signed Play Store release. After the APK is uploaded it runs the unit tests (`app/src/test`); if a test fails the run turns red and a `unit-test-report` artifact is attached.
+
+## Code layout
+
+- `app/src/main/java/com/example/voicecompanion/engine/` — the command engine. Plain Kotlin with no Android code, so it is unit-tested on a normal JVM.
+- `MainActivity.kt` — the screen, speech input and speech output.
+- `AndroidServices.kt` — phone storage for notes and settings, and the timer.
+- `VoiceCheck.kt` — the speech diagnostics.
 
 ## Package details
 
@@ -38,9 +66,9 @@ The workflow creates a debug APK. It is for testing, not a signed Play Store rel
 
 ## Next development milestones
 
-1. Replace the placeholder reply with a conversation-engine interface.
-2. Add online AI through a secure backend (never put provider API keys in the APK).
-3. Add local memory with Room.
-4. Add offline intent handling.
-5. Train and evaluate the project's own small model.
+1. Verify offline speech on the target phone (Voice check, airplane mode) and record the results.
+2. Extend the command engine: reliable alarms and reminders, delete a single note, more preferences.
+3. Train and evaluate the project's own small model for understanding requests.
+4. Add chat history and local memory with Room.
+5. Add online AI through a secure backend (never put provider API keys in the APK).
 6. Improve speech handling, interruption, and voice settings.
