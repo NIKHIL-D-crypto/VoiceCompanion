@@ -19,6 +19,7 @@ class FakeNoteStore : NoteStore {
     private val items = mutableListOf<Note>()
     var failAdd = false
     var failClear = false
+    var failRemove = false
 
     override fun all(): List<Note> = items.toList()
 
@@ -27,6 +28,11 @@ class FakeNoteStore : NoteStore {
         val note = Note((items.maxOfOrNull { it.id } ?: 0L) + 1, text, createdAtMillis)
         items += note
         return note
+    }
+
+    override fun remove(id: Long): Boolean {
+        if (failRemove) return false
+        return items.removeAll { it.id == id }
     }
 
     override fun clear(): Int? {
