@@ -1,12 +1,17 @@
 package com.example.voicecompanion.engine
 
 import java.time.Clock
+import java.time.DateTimeException
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.time.temporal.ChronoUnit
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.random.Random
 
 /**
  * The offline command engine. It understands a fixed set of commands (time, date, simple maths,
@@ -23,6 +28,7 @@ class CommandEngine(
     private val timers: TimerService,
     private val settings: Settings,
     private val locale: Locale = Locale.getDefault(),
+    private val random: Random = Random.Default,
 ) {
     /** Called for things that happen later, such as a timer finishing. */
     var asyncListener: ((EngineReply) -> Unit)? = null
@@ -31,6 +37,7 @@ class CommandEngine(
         class TimerDuration(at: Instant) : Pending(at)
         class NoteText(at: Instant) : Pending(at)
         class ConfirmClearNotes(at: Instant) : Pending(at)
+        class ConfirmDeleteNote(at: Instant, val noteId: Long, val position: Int) : Pending(at)
     }
 
     private var pending: Pending? = null
@@ -88,6 +95,17 @@ class CommandEngine(
                 }
                 EngineReply(Outcome.NEEDS_INFO, "I need a length of time, like 5 minutes or 30 seconds. Or say cancel.")
             }
+            is Pending.ConfirmDeleteNote -> {
+                if (YES.matches(norm)) {
+                    pending = null
+                    return deleteNote(waiting.noteId, waiting.position)
+                }
+                if (NO.matches(norm) || CANCEL.matches(norm)) {
+                    pending = null
+                    return ok("Okay, I kept the note.")
+                }
+                EngineReply(Outcome.NEEDS_CONFIRMATION, "Please say yes to delete note ${waiting.position}, or no to keep it.")
+            }
             is Pending.ConfirmClearNotes -> {
                 if (YES.matches(norm)) {
                     pending = null
@@ -142,6 +160,15 @@ class CommandEngine(
         Command.TimerStatus -> timerStatus()
         is Command.SetVoiceReplies -> setVoiceReplies(command.on)
         is Command.ChangeSpeed -> changeSpeed(command.change)
+        is Command.DeleteNote -> askToDeleteNote(command.position)
+        is Command.ReadNote -> readNote(command.position)
+        Command.CountNotes -> countNotes()
+        is Command.Convert -> convert(command)
+        is Command.DateShift -> dateShift(command)
+        is Command.DaysUntil -> daysUntil(command)
+        Command.FlipCoin -> ok(if (random.nextBoolean()) "Heads." else "Tails.")
+        is Command.RollDie -> ok("You rolled a ${random.nextInt(1, command.sides + 1)}.")
+        is Command.RandomNumber -> ok("Your number is ${random.nextLong(command.min, command.max + 1)}.")
     }
 
     private fun currentTime(): EngineReply {
@@ -281,6 +308,110 @@ class CommandEngine(
         }
     }
 
+    // ---------------------------------------------------------------- single notes
+
+    private fun noteAt(position: Int): Note? = notes.all().getOrNull(position - 1)
+
+    private fun noSuchNote(): EngineReply {
+        val count = notes.all().size
+        return failed(if (count == 0) "You have no notes." else "You only have ${plural(count, "note")}.")
+    }
+
+    private fun countNotes(): EngineReply {
+        val count = notes.all().size
+        return ok(if (count == 0) "You have no notes." else "You have ${plural(count, "note")}.")
+    }
+
+    private fun readNote(position: Int): EngineReply {
+        val note = noteAt(position) ?: return noSuchNote()
+        return ok("Note $position: \"${note.text}\"", "Note $position says: ${note.text}")
+    }
+
+    private fun askToDeleteNote(position: Int?): EngineReply {
+        val all = notes.all()
+        if (all.isEmpty()) return ok("You have no notes to delete.")
+        val index = position ?: all.size
+        val note = noteAt(index) ?: return noSuchNote()
+        pending = Pending.ConfirmDeleteNote(clock.instant(), note.id, index)
+        return EngineReply(
+            Outcome.NEEDS_CONFIRMATION,
+            "Delete note $index: \"${note.text}\"? Say yes to confirm or no to keep it.",
+        )
+    }
+
+    private fun deleteNote(id: Long, position: Int): EngineReply {
+        if (!notes.remove(id) || notes.all().any { it.id == id }) return failed("I couldn't delete that note.")
+        return ok("Deleted note $position.")
+    }
+
+    // ---------------------------------------------------------------- conversions and dates
+
+    private fun convert(c: Command.Convert): EngineReply {
+        val base = c.from.toBase(c.amount)
+        if (c.from.category == UnitCategory.TEMPERATURE && base < -273.15 - 1e-9) {
+            return failed("That's below absolute zero.")
+        }
+        val result = c.to.fromBase(base)
+        if (!result.isFinite()) return failed("That number is too big for me.")
+        val shownAmount = Calculator.format(c.amount)
+        val shownResult = Calculator.format(result, 6)
+        val fromName = if (shownAmount == "1") c.from.singular else c.from.plural
+        val toName = if (shownResult == "1") c.to.singular else c.to.plural
+        return ok("$shownAmount $fromName = $shownResult $toName", "$shownAmount $fromName is $shownResult $toName")
+    }
+
+    private fun today(): LocalDate = LocalDate.now(clock)
+
+    private fun fullDate(date: LocalDate): String =
+        DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale).format(date)
+
+    private fun dateShift(c: Command.DateShift): EngineReply {
+        val target = try {
+            today().plus(c.amount, c.unit)
+        } catch (e: DateTimeException) {
+            return failed("That date is out of range.")
+        }
+        val shown = fullDate(target)
+        if (c.word == "tomorrow") return ok("Tomorrow is $shown.")
+        if (c.word == "yesterday") return ok("Yesterday was $shown.")
+        val n = abs(c.amount)
+        val name = when (c.unit) {
+            ChronoUnit.DAYS -> "day"
+            ChronoUnit.WEEKS -> "week"
+            else -> "month"
+        }
+        val unit = if (n == 1L) name else "${name}s"
+        return if (c.amount >= 0) ok("In $n $unit it will be $shown.") else ok("$n $unit ago it was $shown.")
+    }
+
+    private fun validDate(year: Int, month: Int, day: Int): LocalDate? =
+        try {
+            LocalDate.of(year, month, day)
+        } catch (e: DateTimeException) {
+            null
+        }
+
+    private fun daysUntil(c: Command.DaysUntil): EngineReply {
+        val now = today()
+        val target = if (c.year != null) {
+            validDate(c.year, c.month, c.day)
+        } else {
+            // The next time this date comes round (it can take a few years for 29 February).
+            (now.year..now.year + 8).firstNotNullOfOrNull { year ->
+                validDate(year, c.month, c.day)?.takeIf { !it.isBefore(now) }
+            }
+        } ?: return failed("That date doesn't exist.")
+        val days = ChronoUnit.DAYS.between(now, target)
+        val shown = fullDate(target)
+        return when {
+            days == 0L -> ok("That's today.")
+            days == 1L -> ok("There is 1 day until $shown.")
+            days > 1L -> ok("There are $days days until $shown.")
+            days == -1L -> ok("$shown was 1 day ago.")
+            else -> ok("$shown was ${-days} days ago.")
+        }
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private fun ok(text: String, spoken: String = text) = EngineReply(Outcome.SUCCESS, text, spoken)
@@ -308,21 +439,24 @@ class CommandEngine(
         private val BARE_NUMBER = Regex("^\\d+(?:\\.\\d+)?$")
 
         const val UNSUPPORTED_TEXT =
-            "Sorry, I can't do that yet. I can tell the time and date, do simple maths, keep notes, " +
-                "run a timer and change my voice settings. Say \"help\" for examples."
+            "Sorry, I can't do that yet. I can tell the time and date, do maths and unit conversions, keep notes, " +
+                "run a timer, flip coins and roll dice, and change my voice settings. Say \"help\" for examples."
 
         const val HELP_TEXT = "Here is what I can do, with no internet needed:\n" +
             "\u2022 Time and date: \"what time is it\", \"what's the date\"\n" +
             "\u2022 Maths: \"what is 12 times 5\", \"20 percent of 150\"\n" +
-            "\u2022 Notes: \"take a note buy milk\", \"read my notes\", \"delete my notes\"\n" +
+            "\u2022 Notes: \"take a note buy milk\", \"read note 2\", \"delete note 2\", \"delete my notes\"\n" +
             "\u2022 Timer: \"set a timer for 5 minutes\", \"how much time is left\", \"cancel the timer\"\n" +
+            "\u2022 Convert: \"convert 5 km to miles\", \"how many cm in 3 inches\"\n" +
+            "\u2022 Dates: \"what day is it in 10 days\", \"how many days until Christmas\"\n" +
+            "\u2022 Chance: \"flip a coin\", \"roll a die\", \"pick a number between 1 and 10\"\n" +
             "\u2022 Voice: \"mute\", \"unmute\", \"speak faster\", \"speak slower\""
 
         const val TIMER_CAVEAT =
             "(Keep the app open: it may ring late if the phone is asleep, and won't ring if Android closes the app.)"
 
         const val HELP_SPOKEN =
-            "I can tell you the time and date, do simple maths, keep notes, run a timer, " +
-                "and change how I speak. The examples are on the screen."
+            "I can tell you the time and date, do maths and unit conversions, keep notes, run a timer, " +
+                "flip coins, roll dice, and change how I speak. The examples are on the screen."
     }
 }

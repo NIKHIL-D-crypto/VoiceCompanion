@@ -41,6 +41,9 @@ interface NoteStore {
 
     /** Returns how many notes were deleted, or null if deleting failed. */
     fun clear(): Int?
+
+    /** Deletes one note. Returns true only if it was really removed. */
+    fun remove(id: Long): Boolean
 }
 
 /** One countdown timer at a time. All calls happen on the main thread. */

@@ -1,5 +1,6 @@
 package com.example.voicecompanion.engine
 
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 internal enum class SpeedChange { FASTER, SLOWER, NORMAL }
@@ -20,6 +21,17 @@ internal sealed class Command {
     object TimerStatus : Command()
     data class SetVoiceReplies(val on: Boolean) : Command()
     data class ChangeSpeed(val change: SpeedChange) : Command()
+
+    /** [position] is the note's number as read aloud; null means the last note. */
+    data class DeleteNote(val position: Int?) : Command()
+    data class ReadNote(val position: Int) : Command()
+    object CountNotes : Command()
+    data class Convert(val amount: Double, val from: UnitDef, val to: UnitDef) : Command()
+    data class DateShift(val amount: Long, val unit: ChronoUnit, val word: String? = null) : Command()
+    data class DaysUntil(val month: Int, val day: Int, val year: Int?) : Command()
+    object FlipCoin : Command()
+    data class RollDie(val sides: Int) : Command()
+    data class RandomNumber(val min: Long, val max: Long) : Command()
 }
 
 internal sealed class Parsed {
@@ -113,6 +125,53 @@ internal object CommandParser {
         "^(?:delete|clear|erase|remove|wipe|empty)(?: all)?(?: of)?(?: my| the)?(?: saved)? notes$",
     )
 
+    private val countNotes = Regex("^(?:how many notes (?:do i have|are there|have i (?:saved|made|got))|count (?:my )?notes|number of notes)$")
+    private val deleteLastNote = Regex("^(?:delete|remove|erase|clear) (?:my |the )?(?:last|latest|newest|most recent) note$")
+    private val deleteNoteNumber = Regex("^(?:delete|remove|erase|clear) (?:my |the )?note (?:number )?(\\d+)$")
+    private val readNoteNumber = Regex(
+        "^(?:(?:read|show|tell me|what is)(?: me)?(?: my| the)? note (?:number )?(\\d+)|what does note (?:number )?(\\d+) say)$",
+    )
+
+    private val amountPattern = "(-?\\d+(?:\\.\\d+)?)"
+    private val unitGroup = "(${Conversions.unitPattern})"
+    private val convertShapes = listOf(
+        Regex("^(?:convert|change|turn|translate) $amountPattern ?$unitGroup (?:to|into|in|as) $unitGroup$"),
+        Regex("^(?:what is )?$amountPattern ?$unitGroup (?:to|into|in) $unitGroup$"),
+    )
+    private val howManyShape = Regex("^how many $unitGroup (?:are in|is in|are there in|in|is|are) $amountPattern ?$unitGroup$")
+    private val aBeforeUnit = Regex("\\b(?:a|an) (?=(?:${Conversions.unitPattern})\\b)")
+    const val CONVERT_HINT =
+        "I can't convert that. I know length, weight, volume and temperature units, for example \"convert 5 km to miles\"."
+
+    private const val DATE_PREFIX = "what (?:is the |will the |was the )?(?:day|date)(?: of the week)?(?: will it be| is it| was it| will be| be)?"
+    private val shiftFuture = Regex("^$DATE_PREFIX in (\\d+|a|an) (days?|weeks?|months?)$")
+    private val shiftFromNow = Regex("^$DATE_PREFIX (\\d+|a|an) (days?|weeks?|months?) from (?:now|today)$")
+    private val shiftAgo = Regex("^$DATE_PREFIX (\\d+|a|an) (days?|weeks?|months?) ago$")
+    private val tomorrow = Regex(
+        "^(?:what (?:day|date) (?:is|will it be|will be) tomorrow|what is (?:the (?:date|day) )?tomorrow|" +
+            "what is tomorrows (?:date|day)|tomorrows (?:date|day)|what will the (?:date|day) be tomorrow)$",
+    )
+    private val yesterday = Regex(
+        "^(?:what (?:day|date) (?:was|is) yesterday|what (?:was|is) (?:the (?:date|day) )?yesterday|" +
+            "what was yesterdays (?:date|day)|yesterdays (?:date|day)|what was the (?:date|day) yesterday)$",
+    )
+    private const val UNTIL = "how many days (?:until|till|to|before|are there until|are left until|are left till)"
+    private val daysUntilDate = Regex(
+        "^$UNTIL (?:the )?(?:(${DatePhrases.monthPattern}) (\\d{1,2})(?:st|nd|rd|th)?|" +
+            "(\\d{1,2})(?:st|nd|rd|th)? of (${DatePhrases.monthPattern}))(?:,? (\\d{4}))?$",
+    )
+    private val daysUntilHoliday = Regex("^$UNTIL (?:the )?(${DatePhrases.holidayPattern})$")
+
+    private val coin = Regex("^(?:(?:flip|toss) (?:a |the )?coin(?: for me)?|heads or tails)$")
+    private val dieShapes = listOf(
+        Regex("^roll (?:a |an |the )?(?:(\\d+)[ -]sided )?(?:die|dice)$"),
+        Regex("^roll (?:a |an )?d(\\d+)$"),
+        Regex("^roll (?:a |an |the )?(?:die|dice) with (\\d+) sides$"),
+    )
+    private val randomNumber = Regex(
+        "^(?:(?:pick|choose|generate|give me|think of)(?: me)?(?: a)?(?: random)?|random|a random) number (?:between|from) (-?\\d+) (?:and|to) (-?\\d+)$",
+    )
+
     private val timerWord = Regex("\\btimers?\\b")
     private val timeLeftNoTimer = Regex(
         "^(?:how (?:much )?(?:time|long)(?: is| is there)?|time) (?:left|remaining)$",
@@ -178,6 +237,7 @@ internal object CommandParser {
         if (readLastNote.matches(norm)) return Parsed.Ok(Command.ReadNotes(lastOnly = true))
         if (readNotes.matches(norm)) return Parsed.Ok(Command.ReadNotes(lastOnly = false))
         if (clearNotes.matches(norm)) return Parsed.Ok(Command.ClearNotes)
+        parseNoteExtras(norm)?.let { return it }
 
         parseTimer(norm)?.let { return it }
 
@@ -190,7 +250,104 @@ internal object CommandParser {
         if (time.any { it.matches(norm) }) return Parsed.Ok(Command.GetTime)
         if (date.any { it.matches(norm) }) return Parsed.Ok(Command.GetDate)
 
+        parseConversion(norm)?.let { return it }
+        parseDates(norm)?.let { return it }
+        parseRandom(norm)?.let { return it }
+
         return parseCalculation(norm)
+    }
+
+    private fun position(text: String): Parsed.Invalid? =
+        if (text.toIntOrNull()?.let { it in 1..100_000 } == true) null else Parsed.Invalid("That note number isn't valid.")
+
+    private fun parseNoteExtras(norm: String): Parsed? {
+        if (countNotes.matches(norm)) return Parsed.Ok(Command.CountNotes)
+        if (deleteLastNote.matches(norm)) return Parsed.Ok(Command.DeleteNote(null))
+        val numbered = NumberWords.replaceWords(norm)
+        deleteNoteNumber.matchEntire(numbered)?.let {
+            val n = it.groupValues[1]
+            return position(n) ?: Parsed.Ok(Command.DeleteNote(n.toInt()))
+        }
+        readNoteNumber.matchEntire(numbered)?.let {
+            val n = it.groupValues[1].ifEmpty { it.groupValues[2] }
+            return position(n) ?: Parsed.Ok(Command.ReadNote(n.toInt()))
+        }
+        return null
+    }
+
+    private fun parseConversion(norm: String): Parsed? {
+        var s = NumberWords.replaceWords(norm)
+        s = s.replace(Regex("\\b(?:minus|negative) (?=\\d)"), "-")
+        s = s.replace(Regex("\\bfl\\.? ?oz\\b|\\bfluid ounces?\\b"), "floz")
+        s = s.replace(Regex("\\b(?:degrees?|deg) "), "")
+        s = aBeforeUnit.replace(s, "1 ")
+        for (shape in convertShapes) {
+            val m = shape.matchEntire(s) ?: continue
+            return conversion(m.groupValues[1], m.groupValues[2], m.groupValues[3])
+        }
+        howManyShape.matchEntire(s)?.let { return conversion(it.groupValues[2], it.groupValues[3], it.groupValues[1]) }
+        return if (s.startsWith("convert ")) Parsed.Invalid(CONVERT_HINT) else null
+    }
+
+    private fun conversion(amountText: String, fromName: String, toName: String): Parsed {
+        val amount = amountText.toDouble()
+        if (!amount.isFinite()) return Parsed.Invalid("That number is too big for me.")
+        val from = Conversions.lookup(fromName) ?: return Parsed.Unsupported
+        val to = Conversions.lookup(toName) ?: return Parsed.Unsupported
+        if (from.category != to.category) {
+            return Parsed.Invalid("I can't convert ${from.category.label} to ${to.category.label}.")
+        }
+        return Parsed.Ok(Command.Convert(amount, from, to))
+    }
+
+    private fun parseDates(norm: String): Parsed? {
+        if (tomorrow.matches(norm)) return Parsed.Ok(Command.DateShift(1, ChronoUnit.DAYS, "tomorrow"))
+        if (yesterday.matches(norm)) return Parsed.Ok(Command.DateShift(-1, ChronoUnit.DAYS, "yesterday"))
+        val numbered = NumberWords.replaceWords(norm)
+        for ((shape, sign) in listOf(shiftFuture to 1L, shiftFromNow to 1L, shiftAgo to -1L)) {
+            val m = shape.matchEntire(numbered) ?: continue
+            val amount = if (m.groupValues[1] == "a" || m.groupValues[1] == "an") 1L else m.groupValues[1].toLongOrNull()
+            if (amount == null || amount > 100_000) return Parsed.Invalid("That's too far away for me.")
+            val unit = when (m.groupValues[2][0]) {
+                'd' -> ChronoUnit.DAYS
+                'w' -> ChronoUnit.WEEKS
+                else -> ChronoUnit.MONTHS
+            }
+            return Parsed.Ok(Command.DateShift(sign * amount, unit))
+        }
+        daysUntilHoliday.matchEntire(norm)?.let {
+            val (month, day) = DatePhrases.holidays.getValue(it.groupValues[1])
+            return Parsed.Ok(Command.DaysUntil(month, day, null))
+        }
+        daysUntilDate.matchEntire(norm)?.let {
+            val g = it.groupValues
+            val month = DatePhrases.months.getValue(g[1].ifEmpty { g[4] })
+            val day = (g[2].ifEmpty { g[3] }).toInt()
+            return Parsed.Ok(Command.DaysUntil(month, day, g[5].ifEmpty { null }?.toInt()))
+        }
+        return null
+    }
+
+    private fun parseRandom(norm: String): Parsed? {
+        if (coin.matches(norm)) return Parsed.Ok(Command.FlipCoin)
+        val numbered = NumberWords.replaceWords(norm)
+        for (shape in dieShapes) {
+            val m = shape.matchEntire(numbered) ?: continue
+            val sides = m.groupValues[1].ifEmpty { "6" }.toIntOrNull()
+            if (sides == null || sides !in 2..1000) return Parsed.Invalid("A die needs between 2 and 1000 sides.")
+            return Parsed.Ok(Command.RollDie(sides))
+        }
+        randomNumber.matchEntire(numbered)?.let {
+            val low = it.groupValues[1].toLongOrNull()
+            val high = it.groupValues[2].toLongOrNull()
+            val limit = 1_000_000_000L
+            if (low == null || high == null || low < -limit || high > limit) {
+                return Parsed.Invalid("Please use numbers between -1000000000 and 1000000000.")
+            }
+            if (low > high) return Parsed.Invalid("The first number should be the smaller one.")
+            return Parsed.Ok(Command.RandomNumber(low, high))
+        }
+        return null
     }
 
     private fun parseCreateNote(cleaned: String): Parsed? {
