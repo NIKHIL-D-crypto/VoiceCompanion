@@ -84,9 +84,9 @@ internal object Calculator {
     }
 
     /** Up to 15 significant digits, no trailing zeros ("0.1 + 0.2" is 0.3, not 0.30000000000000004). */
-    fun format(value: Double): String {
+    fun format(value: Double, digits: Int = 15): String {
         if (value == 0.0) return "0"
-        val rounded = BigDecimal(value).round(MathContext(15)).stripTrailingZeros()
+        val rounded = BigDecimal(value).round(MathContext(digits)).stripTrailingZeros()
         val size = abs(value)
         return if (size >= 1e15 || size < 1e-6) rounded.toString() else rounded.toPlainString()
     }
