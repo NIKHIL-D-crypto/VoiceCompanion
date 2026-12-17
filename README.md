@@ -1,6 +1,6 @@
 # Voice Companion — Android prototype
 
-A voice-first Android companion that works offline for a small set of everyday tasks. Version **0.2.0**.
+A voice-first Android companion that works offline for a small set of everyday tasks. Version **0.3.0**.
 
 ## What it can do now (no internet needed)
 
@@ -10,9 +10,12 @@ Type a message or tap **Talk** and say it. The app understands these commands, a
 |---|---|
 | Time and date | "what time is it", "what's the date" |
 | Maths | "what is 12 times 5", "20 percent of 150", "(2 + 3) × 4" |
-| Notes | "take a note buy milk", "read my notes", "read my last note", "delete my notes" (asks you to confirm) |
+| Notes | "take a note buy milk", "read my notes", "read note 2", "how many notes do I have", "delete note 2", "delete my notes" (deleting always asks you to confirm) |
 | One timer | "set a timer for 5 minutes", "how much time is left", "cancel the timer" |
 | Voice settings | "mute", "unmute", "speak faster", "speak slower", "speak at normal speed" |
+| Unit conversion | "convert 5 km to miles", "how many cm in 3 inches", "70 fahrenheit in celsius" (length, weight, volume, temperature; cooking measures are US ones) |
+| Dates | "what day is tomorrow", "what day will it be in 10 days", "how many days until Christmas", "how many days until December 25" |
+| Chance | "flip a coin", "roll a die", "roll a 20 sided die", "pick a number between 1 and 10" |
 | Help | "help" |
 
 If a detail is missing ("set a timer"), it asks for it. Anything else gets a clear "I can't do that yet" and changes nothing.
@@ -32,12 +35,12 @@ This is a rule-based command engine, not an AI model. No online AI provider, API
 
 Speech recognition availability and offline support depend on the Android device and installed speech services, and have not yet been verified on the target phone. The app requests microphone permission only when Talk is pressed.
 
-## Known limits (0.2.0)
+## Known limits (0.3.0)
 
 - The timer works while the app is running. It may ring late if the phone is asleep and will not ring if Android closes the app.
 - The chat history is cleared when the app is closed (it now survives rotating the screen). Notes are kept.
 - The Language switch changes speech input only. Replies are English text, spoken in the phone's default voice.
-- Only one timer at a time, and notes can only be deleted all at once.
+- Only one timer at a time. Notes can be read and deleted but not edited.
 
 ## Build an APK using GitHub Actions
 
@@ -67,7 +70,7 @@ The workflow creates a debug APK. It is for testing, not a signed Play Store rel
 ## Next development milestones
 
 1. Verify offline speech on the target phone (Voice check, airplane mode) and record the results.
-2. Extend the command engine: reliable alarms and reminders, delete a single note, more preferences.
+2. Keep extending the command engine: a reliable timer (AlarmManager or a foreground service), reminders, editing notes, more preferences.
 3. Train and evaluate the project's own small model for understanding requests.
 4. Add chat history and local memory with Room.
 5. Add online AI through a secure backend (never put provider API keys in the APK).
