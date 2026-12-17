@@ -35,6 +35,14 @@ class PrefsNoteStore(context: Context) : NoteStore {
         return count
     }
 
+    override fun remove(id: Long): Boolean {
+        if (cache.none { it.id == id }) return false
+        val updated = cache.filterNot { it.id == id }
+        if (!prefs.edit().putString(KEY, NoteCodec.encode(updated)).commit()) return false
+        cache = updated
+        return true
+    }
+
     private companion object {
         const val KEY = "notes"
     }
