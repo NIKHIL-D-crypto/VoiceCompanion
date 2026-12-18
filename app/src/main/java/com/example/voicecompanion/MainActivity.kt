@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
             notes = PrefsNoteStore(applicationContext),
             timers = AlarmTimerService(applicationContext) { askForNotifications() },
             settings = settings,
+            apps = AndroidAppController(applicationContext),
         )
         tts = TextToSpeech(this) { status ->
             ttsReady = status == TextToSpeech.SUCCESS
