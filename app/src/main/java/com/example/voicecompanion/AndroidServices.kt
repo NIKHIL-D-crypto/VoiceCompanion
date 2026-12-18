@@ -1,6 +1,11 @@
 package com.example.voicecompanion
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import com.example.voicecompanion.engine.AppLaunchResult
+import com.example.voicecompanion.engine.AppLauncher
 import com.example.voicecompanion.engine.Note
 import com.example.voicecompanion.engine.NoteCodec
 import com.example.voicecompanion.engine.NoteStore
@@ -68,4 +73,48 @@ class PrefsSettings(context: Context) : Settings {
             field = value.coerceIn(Settings.MIN_SPEECH_RATE, Settings.MAX_SPEECH_RATE)
             prefs.edit().putFloat("speech_rate", field).apply()
         }
+}
+
+/**
+ * Opens installed launcher apps by display name using Android's standard launcher query.
+ * shortcut: substring matching only (no fuzzy/alias map), upgrade when the small LM resolves app names.
+ */
+class AndroidAppController(private val context: Context) : AppLauncher {
+    override fun open(appName: String): AppLaunchResult {
+        val query = appName.trim()
+        if (query.isEmpty()) return AppLaunchResult.NotFound(appName)
+        val pm = context.packageManager
+        val queryIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val activities = if (Build.VERSION.SDK_INT >= 33) {
+            pm.queryIntentActivities(queryIntent, PackageManager.ResolveInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(queryIntent, 0)
+        }
+
+        val apps = activities.mapNotNull { info ->
+            val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
+            if (pkg == context.packageName) return@mapNotNull null
+            val label = info.loadLabel(pm)?.toString()?.trim().orEmpty()
+            if (label.isEmpty()) null else pkg to label
+        }.distinctBy { it.first }
+
+        val exact = apps.filter { it.second.equals(query, ignoreCase = true) }
+        val matches = exact.ifEmpty { apps.filter { it.second.contains(query, ignoreCase = true) } }
+
+        if (matches.isEmpty()) return AppLaunchResult.NotFound(query)
+        if (matches.size > 1) return AppLaunchResult.Ambiguous(matches.map { it.second }.sorted())
+
+        val (pkg, label) = matches.single()
+        val launchIntent = pm.getLaunchIntentForPackage(pkg)
+            ?: return AppLaunchResult.Failed("app has no launchable screen")
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+        return runCatching {
+            context.startActivity(launchIntent)
+            AppLaunchResult.Opened(label)
+        }.getOrElse { e ->
+            AppLaunchResult.Failed(e.javaClass.simpleName)
+        }
+    }
 }

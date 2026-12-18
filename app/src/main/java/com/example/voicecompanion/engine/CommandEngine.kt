@@ -29,6 +29,7 @@ class CommandEngine(
     private val settings: Settings,
     private val locale: Locale = Locale.getDefault(),
     private val random: Random = Random.Default,
+    private val apps: AppLauncher? = null,
 ) {
     /** Called for things that happen later, such as a timer finishing. */
     var asyncListener: ((EngineReply) -> Unit)? = null
@@ -170,6 +171,7 @@ class CommandEngine(
         Command.FlipCoin -> ok(if (random.nextBoolean()) "Heads." else "Tails.")
         is Command.RollDie -> ok("You rolled a ${random.nextInt(1, command.sides + 1)}.")
         is Command.RandomNumber -> ok("Your number is ${random.nextLong(command.min, command.max + 1)}.")
+        is Command.OpenApp -> openApp(command.appName)
     }
 
     private fun currentTime(): EngineReply {
@@ -431,6 +433,24 @@ class CommandEngine(
         }
     }
 
+    // ---------------------------------------------------------------- app control
+
+    private fun openApp(appName: String): EngineReply {
+        val launcher = apps ?: return failed("Opening other apps isn't connected yet.")
+        val query = appName.trim()
+        if (query.isEmpty()) return failed("Which app should I open?")
+        if (query.length > MAX_APP_NAME_LENGTH) return failed("That app name is too long.")
+        return when (val result = launcher.open(query)) {
+            is AppLaunchResult.Opened -> ok("Opened ${result.displayName}.")
+            is AppLaunchResult.NotFound -> failed("I couldn't find an app called \"${result.query}\".")
+            is AppLaunchResult.Ambiguous -> {
+                val names = result.matches.take(5).joinToString(", ")
+                failed("I found more than one matching app: $names. Which one do you mean?")
+            }
+            is AppLaunchResult.Failed -> failed("I couldn't open that app (${result.reason}).")
+        }
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private fun ok(text: String, spoken: String = text) = EngineReply(Outcome.SUCCESS, text, spoken)
@@ -445,6 +465,7 @@ class CommandEngine(
     companion object {
         const val MAX_INPUT_LENGTH = 1000
         const val MAX_NOTE_LENGTH = 1000
+        const val MAX_APP_NAME_LENGTH = 100
         private const val MAX_NOTES_READ = 5
         private val PENDING_TTL: Duration = Duration.ofSeconds(60)
 
@@ -469,6 +490,7 @@ class CommandEngine(
             "\u2022 Convert: \"convert 5 km to miles\", \"how many cm in 3 inches\"\n" +
             "\u2022 Dates: \"what day is it in 10 days\", \"how many days until Christmas\"\n" +
             "\u2022 Chance: \"flip a coin\", \"roll a die\", \"pick a number between 1 and 10\"\n" +
+            "\u2022 Apps: \"open calculator\", \"launch camera\"\n" +
             "\u2022 Voice: \"mute\", \"unmute\", \"speak faster\", \"speak slower\""
 
         const val HELP_SPOKEN =
