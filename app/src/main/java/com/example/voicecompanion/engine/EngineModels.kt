@@ -58,6 +58,12 @@ interface TimerService {
 
     /** Whole seconds left, or null when no timer is running. */
     fun remainingSeconds(): Long?
+
+    /** Something the user should know about how reliable the timer is, or null if there is nothing to say. */
+    fun limitation(): String? = null
+
+    /** The screen is going away. A timer that outlives the app keeps running; screen callbacks are dropped. */
+    fun detach() {}
 }
 
 /** The few preferences the command engine can change. */
