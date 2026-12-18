@@ -34,6 +34,10 @@ internal sealed class Command {
     data class RollDie(val sides: Int) : Command()
     data class RandomNumber(val min: Long, val max: Long) : Command()
     data class OpenApp(val appName: String) : Command()
+    object ReadScreen : Command()
+    data class TapTarget(val target: String, val index: Int? = null) : Command()
+    data class TypeText(val text: String, val target: String? = null) : Command()
+    object OpenControlSettings : Command()
 }
 
 internal sealed class Parsed {
@@ -241,6 +245,21 @@ internal object CommandParser {
     private val implicitCalcPrefix = Regex("^(?:what is|what are|what does|tell me|give me|find)\\s+")
     private val calcSuffix = Regex("\\s+(?:equals?|is)$")
 
+    private val readScreen = Regex(
+        "^(?:read|show|list|scan)(?: the)? screen$|^what is on(?: the)? screen$",
+    )
+    private val openControlSettings = Regex(
+        "^(?:open|show|enable)(?: the)? (?:accessibility|app control)(?: settings)?$",
+    )
+    private val tapTarget = Regex(
+        "^(?:tap|click|press)(?: on)?(?: button| item| number)? (.+)$",
+        ignoreCase,
+    )
+    private val tapBare = Regex("^(?:tap|click|press)$", ignoreCase)
+    private val typeInto = Regex("^(?:type|enter) (.+?) (?:in|into) (.+)$", ignoreCase)
+    private val typePlain = Regex("^(?:type|enter) (.+)$", ignoreCase)
+    private val typeBare = Regex("^(?:type|enter)$", ignoreCase)
+
     private val openApp = Regex(
         "^(?:open|launch)(?: the)?(?: app)? (.+?)(?: app)?$",
         ignoreCase,
@@ -280,6 +299,7 @@ internal object CommandParser {
         parseConversion(norm)?.let { return it }
         parseDates(norm)?.let { return it }
         parseRandom(norm)?.let { return it }
+        parseScreenControl(cleaned, norm)?.let { return it }
         parseOpenApp(cleaned)?.let { return it }
 
         return parseCalculation(norm)
@@ -437,6 +457,32 @@ internal object CommandParser {
             return Parsed.Invalid("Timers can run from 1 second to 24 hours.")
         }
         return Parsed.Ok(Command.StartTimer(found.seconds))
+    }
+
+    private fun parseScreenControl(cleaned: String, norm: String): Parsed? {
+        if (readScreen.matches(norm)) return Parsed.Ok(Command.ReadScreen)
+        if (openControlSettings.matches(norm)) return Parsed.Ok(Command.OpenControlSettings)
+        if (tapBare.matches(cleaned)) return Parsed.Invalid("What should I tap?")
+        tapTarget.matchEntire(cleaned)?.let { m ->
+            val raw = m.groupValues[1].trim().trimEnd('.', '!').trim()
+            if (raw.isEmpty()) return Parsed.Invalid("What should I tap?")
+            val numbered = NumberWords.replaceWords(raw.lowercase(Locale.ROOT)).trim().toIntOrNull()
+            val index = numbered?.takeIf { it in 1..500 }
+            return Parsed.Ok(Command.TapTarget(raw, index))
+        }
+        if (typeBare.matches(cleaned)) return Parsed.Invalid("What should I type?")
+        typeInto.matchEntire(cleaned)?.let { m ->
+            val text = m.groupValues[1].trim()
+            val target = m.groupValues[2].trim().trimEnd('.', '!').trim()
+            if (text.isEmpty() || target.isEmpty()) return Parsed.Invalid("What should I type and where?")
+            return Parsed.Ok(Command.TypeText(text, target))
+        }
+        typePlain.matchEntire(cleaned)?.let { m ->
+            val text = m.groupValues[1].trim()
+            if (text.isEmpty()) return Parsed.Invalid("What should I type?")
+            return Parsed.Ok(Command.TypeText(text, null))
+        }
+        return null
     }
 
     private fun parseOpenApp(cleaned: String): Parsed? {

@@ -99,3 +99,29 @@ sealed class AppLaunchResult {
 interface AppLauncher {
     fun open(appName: String): AppLaunchResult
 }
+
+/** One interactive element currently visible on screen (numbered for voice or small-LM selection). */
+data class UiElement(
+    val id: Int,
+    val label: String,
+    val editable: Boolean,
+    val clickable: Boolean,
+)
+
+/** Result of trying to inspect or act on the currently visible app screen. */
+sealed class UiActionResult {
+    data class Done(val summary: String) : UiActionResult()
+    object ServiceDisabled : UiActionResult()
+    data class NotFound(val target: String) : UiActionResult()
+    data class Failed(val reason: String) : UiActionResult()
+}
+
+/** Bridges the engine to Android's AccessibilityService. Never claims Done unless the OS action returned true. */
+interface UiController {
+    val isEnabled: Boolean
+    fun readScreen(): List<UiElement>
+    fun clickByLabel(label: String): UiActionResult
+    fun clickById(id: Int): UiActionResult
+    fun typeInto(target: String?, text: String): UiActionResult
+    fun openSettings(): Boolean
+}
