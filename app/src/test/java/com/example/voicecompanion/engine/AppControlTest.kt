@@ -15,14 +15,60 @@ private class FakeAppLauncher(
     }
 }
 
+private class FakeUiController : UiController {
+    override var isEnabled: Boolean = true
+    var elements: List<UiElement> = emptyList()
+    var settingsOpened = false
+    val actions = mutableListOf<String>()
+
+    override fun readScreen(): List<UiElement> = elements
+
+    override fun clickByLabel(label: String): UiActionResult {
+        if (!isEnabled) return UiActionResult.ServiceDisabled
+        actions += "clickLabel:$label"
+        return if (elements.any { it.label.equals(label, ignoreCase = true) }) {
+            UiActionResult.Done("Tapped $label.")
+        } else {
+            UiActionResult.NotFound(label)
+        }
+    }
+
+    override fun clickById(id: Int): UiActionResult {
+        if (!isEnabled) return UiActionResult.ServiceDisabled
+        actions += "clickId:$id"
+        val found = elements.firstOrNull { it.id == id } ?: return UiActionResult.NotFound("item $id")
+        return UiActionResult.Done("Tapped ${found.label}.")
+    }
+
+    override fun typeInto(target: String?, text: String): UiActionResult {
+        if (!isEnabled) return UiActionResult.ServiceDisabled
+        actions += "type:${target ?: "*"}:$text"
+        val hasEditable = elements.any { it.editable }
+        return if (hasEditable) {
+            UiActionResult.Done("Typed \"$text\" into ${target ?: "Search"}.")
+        } else {
+            UiActionResult.NotFound(target ?: "text field")
+        }
+    }
+
+    override fun openSettings(): Boolean {
+        settingsOpened = true
+        return true
+    }
+}
+
 class AppControlTest {
-    private fun engineWith(launcher: AppLauncher?): CommandEngine = CommandEngine(
+    private fun engineWith(
+        launcher: AppLauncher? = null,
+        ui: UiController? = null,
+    ): CommandEngine = CommandEngine(
         clock = TestClock(),
         notes = FakeNoteStore(),
         timers = FakeTimerService(),
         settings = FakeSettings(),
         locale = Locale.US,
         apps = launcher,
+        ui = ui,
     )
 
     @Test fun parsesOpenAndLaunchCommands() {
@@ -38,10 +84,14 @@ class AppControlTest {
         assertTrue(CommandParser.parse("open the app") is Parsed.Invalid)
     }
 
-    @Test fun notesContainingOpenStayNotes() {
+    @Test fun notesContainingOpenOrTapStayNotes() {
         assertEquals(
             Parsed.Ok(Command.CreateNote("open the window")),
             CommandParser.parse("take a note open the window"),
+        )
+        assertEquals(
+            Parsed.Ok(Command.CreateNote("tap play later")),
+            CommandParser.parse("take a note tap play later"),
         )
     }
 
@@ -54,7 +104,7 @@ class AppControlTest {
                 else -> AppLaunchResult.NotFound(name)
             }
         }
-        val engine = engineWith(launcher)
+        val engine = engineWith(launcher = launcher)
 
         val opened = engine.handle("open calculator")
         assertEquals(Outcome.SUCCESS, opened.outcome)
@@ -76,7 +126,65 @@ class AppControlTest {
     }
 
     @Test fun reportsWhenAppLauncherIsNotConnected() {
-        val reply = engineWith(null).handle("open calculator")
+        val reply = engineWith(launcher = null).handle("open calculator")
         assertEquals(Outcome.FAILED, reply.outcome)
+    }
+
+    @Test fun parsesScreenControlCommands() {
+        assertEquals(Parsed.Ok(Command.ReadScreen), CommandParser.parse("read screen"))
+        assertEquals(Parsed.Ok(Command.ReadScreen), CommandParser.parse("what's on screen?"))
+        assertEquals(Parsed.Ok(Command.OpenControlSettings), CommandParser.parse("open accessibility settings"))
+        assertEquals(Parsed.Ok(Command.OpenControlSettings), CommandParser.parse("enable app control"))
+        assertEquals(Parsed.Ok(Command.TapTarget("Play", null)), CommandParser.parse("tap Play"))
+        assertEquals(Parsed.Ok(Command.TapTarget("2", 2)), CommandParser.parse("tap 2"))
+        assertEquals(Parsed.Ok(Command.TapTarget("two", 2)), CommandParser.parse("click item two"))
+        assertEquals(Parsed.Ok(Command.TypeText("lo-fi", null)), CommandParser.parse("type lo-fi"))
+        assertEquals(Parsed.Ok(Command.TypeText("lo-fi", "Search")), CommandParser.parse("type lo-fi into Search"))
+        assertTrue(CommandParser.parse("tap") is Parsed.Invalid)
+        assertTrue(CommandParser.parse("type") is Parsed.Invalid)
+    }
+
+    @Test fun readsScreenTapsAndTypesWhenEnabled() {
+        val ui = FakeUiController().apply {
+            elements = listOf(
+                UiElement(1, "Search", editable = true, clickable = true),
+                UiElement(2, "Play", editable = false, clickable = true),
+            )
+        }
+        val engine = engineWith(ui = ui)
+
+        val read = engine.handle("read screen")
+        assertEquals(Outcome.SUCCESS, read.outcome)
+        assertTrue(read.text.contains("1. Search (input)"))
+        assertTrue(read.text.contains("2. Play"))
+
+        val tapById = engine.handle("tap 2")
+        assertEquals(Outcome.SUCCESS, tapById.outcome)
+        assertEquals("Tapped Play.", tapById.text)
+
+        val tapByLabel = engine.handle("tap Play")
+        assertEquals(Outcome.SUCCESS, tapByLabel.outcome)
+
+        val typed = engine.handle("type lo-fi into Search")
+        assertEquals(Outcome.SUCCESS, typed.outcome)
+        assertTrue(typed.text.contains("lo-fi"))
+
+        assertEquals(listOf("clickId:2", "clickLabel:Play", "type:Search:lo-fi"), ui.actions)
+    }
+
+    @Test fun guidesUserWhenAccessibilityServiceIsOff() {
+        val ui = FakeUiController().apply { isEnabled = false }
+        val engine = engineWith(ui = ui)
+
+        val read = engine.handle("read screen")
+        assertEquals(Outcome.FAILED, read.outcome)
+        assertTrue(read.text.contains("open accessibility settings"))
+
+        val tap = engine.handle("tap Play")
+        assertEquals(Outcome.FAILED, tap.outcome)
+
+        val settings = engine.handle("open accessibility settings")
+        assertEquals(Outcome.SUCCESS, settings.outcome)
+        assertTrue(ui.settingsOpened)
     }
 }
