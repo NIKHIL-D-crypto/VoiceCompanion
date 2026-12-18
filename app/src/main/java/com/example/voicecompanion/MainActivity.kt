@@ -67,6 +67,7 @@ class MainActivity : ComponentActivity() {
             timers = AlarmTimerService(applicationContext) { askForNotifications() },
             settings = settings,
             apps = AndroidAppController(applicationContext),
+            ui = AndroidUiController(applicationContext),
         )
         tts = TextToSpeech(this) { status ->
             ttsReady = status == TextToSpeech.SUCCESS
