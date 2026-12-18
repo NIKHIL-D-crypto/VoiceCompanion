@@ -30,6 +30,7 @@ class CommandEngine(
     private val locale: Locale = Locale.getDefault(),
     private val random: Random = Random.Default,
     private val apps: AppLauncher? = null,
+    private val ui: UiController? = null,
 ) {
     /** Called for things that happen later, such as a timer finishing. */
     var asyncListener: ((EngineReply) -> Unit)? = null
@@ -172,6 +173,10 @@ class CommandEngine(
         is Command.RollDie -> ok("You rolled a ${random.nextInt(1, command.sides + 1)}.")
         is Command.RandomNumber -> ok("Your number is ${random.nextLong(command.min, command.max + 1)}.")
         is Command.OpenApp -> openApp(command.appName)
+        Command.ReadScreen -> readScreen()
+        is Command.TapTarget -> tapTarget(command)
+        is Command.TypeText -> typeText(command)
+        Command.OpenControlSettings -> openControlSettings()
     }
 
     private fun currentTime(): EngineReply {
@@ -451,6 +456,60 @@ class CommandEngine(
         }
     }
 
+    private fun readScreen(): EngineReply {
+        val controller = ui ?: return failed("Screen control isn't connected yet.")
+        if (!controller.isEnabled) return failed(ACCESSIBILITY_OFF_HINT)
+        val elements = controller.readScreen()
+        if (elements.isEmpty()) return ok("I can't see any clickable or editable items on screen right now.")
+        val shown = elements.take(MAX_SCREEN_ELEMENTS_SHOWN)
+        val lines = shown.map { e ->
+            val tag = if (e.editable) " (input)" else ""
+            "${e.id}. ${e.label}$tag"
+        }
+        val header = if (elements.size > shown.size) {
+            "I see ${elements.size} items (showing first ${shown.size})"
+        } else {
+            "I see ${plural(elements.size, "item")} on screen"
+        }
+        return ok("$header:
+" + lines.joinToString("
+"), "$header.")
+    }
+
+    private fun tapTarget(command: Command.TapTarget): EngineReply {
+        val controller = ui ?: return failed("Screen control isn't connected yet.")
+        val result = if (command.index != null) {
+            controller.clickById(command.index)
+        } else {
+            controller.clickByLabel(command.target)
+        }
+        return uiReply(result)
+    }
+
+    private fun typeText(command: Command.TypeText): EngineReply {
+        val controller = ui ?: return failed("Screen control isn't connected yet.")
+        if (command.text.length > MAX_NOTE_LENGTH) {
+            return failed("That text is too long to type. Keep it under $MAX_NOTE_LENGTH characters.")
+        }
+        return uiReply(controller.typeInto(command.target, command.text))
+    }
+
+    private fun openControlSettings(): EngineReply {
+        val controller = ui ?: return failed("Screen control isn't connected yet.")
+        return if (controller.openSettings()) {
+            ok("Opened Accessibility settings. Turn on Voice Companion App Control to allow screen actions.")
+        } else {
+            failed("I couldn't open Accessibility settings.")
+        }
+    }
+
+    private fun uiReply(result: UiActionResult): EngineReply = when (result) {
+        is UiActionResult.Done -> ok(result.summary)
+        UiActionResult.ServiceDisabled -> failed(ACCESSIBILITY_OFF_HINT)
+        is UiActionResult.NotFound -> failed("I couldn't find "${result.target}" on screen.")
+        is UiActionResult.Failed -> failed("I couldn't complete that action (${result.reason}).")
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private fun ok(text: String, spoken: String = text) = EngineReply(Outcome.SUCCESS, text, spoken)
@@ -466,6 +525,9 @@ class CommandEngine(
         const val MAX_INPUT_LENGTH = 1000
         const val MAX_NOTE_LENGTH = 1000
         const val MAX_APP_NAME_LENGTH = 100
+        private const val MAX_SCREEN_ELEMENTS_SHOWN = 12
+        private const val ACCESSIBILITY_OFF_HINT =
+            "App control is off. Say \"open accessibility settings\" and turn on Voice Companion App Control."
         private const val MAX_NOTES_READ = 5
         private val PENDING_TTL: Duration = Duration.ofSeconds(60)
 
@@ -490,7 +552,7 @@ class CommandEngine(
             "\u2022 Convert: \"convert 5 km to miles\", \"how many cm in 3 inches\"\n" +
             "\u2022 Dates: \"what day is it in 10 days\", \"how many days until Christmas\"\n" +
             "\u2022 Chance: \"flip a coin\", \"roll a die\", \"pick a number between 1 and 10\"\n" +
-            "\u2022 Apps: \"open calculator\", \"launch camera\"\n" +
+            "\u2022 Apps: \"open calculator\", \"read screen\", \"tap Play\", \"type hello\"\n" +
             "\u2022 Voice: \"mute\", \"unmute\", \"speak faster\", \"speak slower\""
 
         const val HELP_SPOKEN =
