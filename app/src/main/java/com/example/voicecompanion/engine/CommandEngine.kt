@@ -155,13 +155,14 @@ class CommandEngine(
         is Command.CreateNote -> saveNote(command.text)
         is Command.ReadNotes -> readNotes(command.lastOnly)
         Command.ClearNotes -> askToClearNotes()
-        is Command.StartTimer -> startTimer(command.seconds)
+        is Command.StartTimer -> startTimer(command.seconds, command.label)
         Command.CancelTimer -> cancelTimer()
         Command.TimerStatus -> timerStatus()
         is Command.SetVoiceReplies -> setVoiceReplies(command.on)
         is Command.ChangeSpeed -> changeSpeed(command.change)
         is Command.DeleteNote -> askToDeleteNote(command.position)
         is Command.ReadNote -> readNote(command.position)
+        is Command.EditNote -> editNote(command.position, command.text)
         Command.CountNotes -> countNotes()
         is Command.Convert -> convert(command)
         is Command.DateShift -> dateShift(command)
@@ -246,33 +247,40 @@ class CommandEngine(
 
     // ---------------------------------------------------------------- timer
 
-    private fun startTimer(seconds: Long): EngineReply {
+    private fun startTimer(seconds: Long, label: String? = null): EngineReply {
         if (seconds < DurationParser.MIN_SECONDS || seconds > DurationParser.MAX_SECONDS) {
             return failed("Timers can run from 1 second to 24 hours.")
         }
+        if (label != null && label.length > MAX_NOTE_LENGTH) {
+            return failed("That reminder is too long. Please keep it under $MAX_NOTE_LENGTH characters.")
+        }
         if (timers.isRunning) {
             val left = timers.remainingSeconds()?.let { " (${DurationParser.humanize(it)} left)" }.orEmpty()
-            return failed("A timer is already running$left. Say \"cancel timer\" first.")
+            return failed("A timer or reminder is already running$left. Say \"cancel timer\" first.")
         }
-        val label = DurationParser.humanize(seconds)
-        val started = timers.start(seconds) {
-            asyncListener?.invoke(EngineReply(Outcome.SUCCESS, "Time's up! Your timer for $label is done."))
+        val length = DurationParser.humanize(seconds)
+        val started = timers.start(seconds, label) {
+            val done = if (label == null) "Time's up! Your timer for $length is done." else "Time's up! Reminder: $label."
+            asyncListener?.invoke(EngineReply(Outcome.SUCCESS, done))
         }
         if (!started) return failed("I couldn't start the timer, so none is running.")
+        val set = if (label == null) "Timer set for $length." else "Okay, I'll remind you in $length: $label."
         val note = timers.limitation()
-        return ok(if (note == null) "Timer set for $label." else "Timer set for $label. $note", "Timer set for $label.")
+        return ok(if (note == null) set else "$set $note", set)
     }
 
-    private fun cancelTimer(): EngineReply =
-        if (timers.cancel()) ok("Timer cancelled.") else ok("There's no timer running.")
+    private fun cancelTimer(): EngineReply {
+        val label = timers.currentLabel()
+        if (!timers.cancel()) return ok("There's no timer running.")
+        return ok(if (label == null) "Timer cancelled." else "Reminder cancelled.")
+    }
 
     private fun timerStatus(): EngineReply {
         val left = timers.remainingSeconds() ?: return ok("There's no timer running.")
-        return if (left <= 0) {
-            ok("The timer is about to go off.")
-        } else {
-            ok("About ${DurationParser.humanize(left)} left on the timer.")
-        }
+        if (left <= 0) return ok("The timer is about to go off.")
+        val length = DurationParser.humanize(left)
+        val label = timers.currentLabel()
+        return ok(if (label == null) "About $length left on the timer." else "About $length left until your reminder: $label.")
     }
 
     // ---------------------------------------------------------------- preferences
@@ -326,6 +334,16 @@ class CommandEngine(
     private fun readNote(position: Int): EngineReply {
         val note = noteAt(position) ?: return noSuchNote()
         return ok("Note $position: \"${note.text}\"", "Note $position says: ${note.text}")
+    }
+
+    private fun editNote(position: Int, newText: String): EngineReply {
+        if (newText.length > MAX_NOTE_LENGTH) {
+            return failed("That note is too long. Notes can be up to $MAX_NOTE_LENGTH characters.")
+        }
+        val note = noteAt(position) ?: return noSuchNote()
+        val changed = notes.update(note.id, newText) && notes.all().any { it.id == note.id && it.text == newText }
+        if (!changed) return failed("I couldn't change that note.")
+        return ok("Changed note $position from \"${note.text}\" to \"$newText\".", "Okay, note $position now says: $newText.")
     }
 
     private fun askToDeleteNote(position: Int?): EngineReply {
@@ -441,20 +459,20 @@ class CommandEngine(
 
         const val UNSUPPORTED_TEXT =
             "Sorry, I can't do that yet. I can tell the time and date, do maths and unit conversions, keep notes, " +
-                "run a timer, flip coins and roll dice, and change my voice settings. Say \"help\" for examples."
+                "run timers and reminders, flip coins and roll dice, and change my voice settings. Say \"help\" for examples."
 
         const val HELP_TEXT = "Here is what I can do, with no internet needed:\n" +
             "\u2022 Time and date: \"what time is it\", \"what's the date\"\n" +
             "\u2022 Maths: \"what is 12 times 5\", \"20 percent of 150\"\n" +
-            "\u2022 Notes: \"take a note buy milk\", \"read note 2\", \"delete note 2\", \"delete my notes\"\n" +
-            "\u2022 Timer: \"set a timer for 5 minutes\", \"how much time is left\", \"cancel the timer\"\n" +
+            "\u2022 Notes: \"take a note buy milk\", \"read note 2\", \"change note 2 to buy bread\", \"delete note 2\", \"delete my notes\"\n" +
+            "\u2022 Timer: \"set a timer for 5 minutes\", \"remind me in 10 minutes to call Mom\", \"how much time is left\", \"cancel the timer\"\n" +
             "\u2022 Convert: \"convert 5 km to miles\", \"how many cm in 3 inches\"\n" +
             "\u2022 Dates: \"what day is it in 10 days\", \"how many days until Christmas\"\n" +
             "\u2022 Chance: \"flip a coin\", \"roll a die\", \"pick a number between 1 and 10\"\n" +
             "\u2022 Voice: \"mute\", \"unmute\", \"speak faster\", \"speak slower\""
 
         const val HELP_SPOKEN =
-            "I can tell you the time and date, do maths and unit conversions, keep notes, run a timer, " +
+            "I can tell you the time and date, do maths and unit conversions, keep notes, run timers and reminders, " +
                 "flip coins, roll dice, and change how I speak. The examples are on the screen."
     }
 }

@@ -20,6 +20,7 @@ class FakeNoteStore : NoteStore {
     var failAdd = false
     var failClear = false
     var failRemove = false
+    var failUpdate = false
 
     override fun all(): List<Note> = items.toList()
 
@@ -28,6 +29,14 @@ class FakeNoteStore : NoteStore {
         val note = Note((items.maxOfOrNull { it.id } ?: 0L) + 1, text, createdAtMillis)
         items += note
         return note
+    }
+
+    override fun update(id: Long, text: String): Boolean {
+        if (failUpdate) return false
+        val index = items.indexOfFirst { it.id == id }
+        if (index < 0) return false
+        items[index] = items[index].copy(text = text)
+        return true
     }
 
     override fun remove(id: Long): Boolean {
@@ -47,6 +56,7 @@ class FakeTimerService : TimerService {
     var running = false
     var remaining = 0L
     var lastSeconds = 0L
+    var lastLabel: String? = null
     var failStart = false
     var note: String? = null
     var detached = false
@@ -54,8 +64,9 @@ class FakeTimerService : TimerService {
 
     override val isRunning: Boolean get() = running
 
-    override fun start(seconds: Long, onFinished: () -> Unit): Boolean {
+    override fun start(seconds: Long, label: String?, onFinished: () -> Unit): Boolean {
         if (failStart || running) return false
+        lastLabel = label
         running = true
         remaining = seconds
         lastSeconds = seconds
@@ -73,6 +84,8 @@ class FakeTimerService : TimerService {
     override fun remainingSeconds(): Long? = if (running) remaining else null
 
     override fun limitation(): String? = note
+
+    override fun currentLabel(): String? = if (running) lastLabel else null
 
     override fun detach() {
         detached = true

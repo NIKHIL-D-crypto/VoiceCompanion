@@ -16,7 +16,7 @@ internal sealed class Command {
     data class CreateNote(val text: String) : Command()
     data class ReadNotes(val lastOnly: Boolean) : Command()
     object ClearNotes : Command()
-    data class StartTimer(val seconds: Long) : Command()
+    data class StartTimer(val seconds: Long, val label: String? = null) : Command()
     object CancelTimer : Command()
     object TimerStatus : Command()
     data class SetVoiceReplies(val on: Boolean) : Command()
@@ -25,6 +25,7 @@ internal sealed class Command {
     /** [position] is the note's number as read aloud; null means the last note. */
     data class DeleteNote(val position: Int?) : Command()
     data class ReadNote(val position: Int) : Command()
+    data class EditNote(val position: Int, val text: String) : Command()
     object CountNotes : Command()
     data class Convert(val amount: Double, val from: UnitDef, val to: UnitDef) : Command()
     data class DateShift(val amount: Long, val unit: ChronoUnit, val word: String? = null) : Command()
@@ -172,6 +173,23 @@ internal object CommandParser {
         "^(?:(?:pick|choose|generate|give me|think of)(?: me)?(?: a)?(?: random)?|random|a random) number (?:between|from) (-?\\d+) (?:and|to) (-?\\d+)$",
     )
 
+    private val editNote = Regex(
+        "^(?:change|edit|update|replace|rewrite) note (?:number )?(.+?) (?:to|with|so it says|saying)[:,]? (.+)$",
+        ignoreCase,
+    )
+
+    private const val REMINDER_START = "(?:remind me|set (?:a )?reminder|create (?:a )?reminder|make (?:a )?reminder)"
+    private val remindIn = Regex("^$REMINDER_START (?:in|after|for) (.+?) (?:to|that|about) (.+)$", ignoreCase)
+    private val remindTo = Regex("^remind me (?:to|that|about) (.+) (?:in|after) (.+)$", ignoreCase)
+    private val remindAny = Regex("^$REMINDER_START\\b", ignoreCase)
+    private val cancelReminder = Regex("^(?:cancel|stop|delete|clear|remove)(?: all)?(?: the| my)? reminders?$")
+    private val reminderStatus = Regex(
+        "^(?:how (?:much )?(?:time|long)(?: is| is there)?(?: left| remaining)?(?: on| until| for| before)?(?: the| my)? reminder|" +
+            "(?:when is|what is|check|show)(?: the| my)? (?:next )?reminder)$",
+    )
+    const val REMINDER_HINT =
+        "I can set a reminder for a length of time, like \"remind me in 10 minutes to call Mom\". I can't do times of day yet."
+
     private val timerWord = Regex("\\btimers?\\b")
     private val timeLeftNoTimer = Regex(
         "^(?:how (?:much )?(?:time|long)(?: is| is there)?|time) (?:left|remaining)$",
@@ -233,6 +251,8 @@ internal object CommandParser {
 
         // Notes first: the text of a note may contain any other command word.
         parseCreateNote(cleaned)?.let { return it }
+        parseEditNote(cleaned)?.let { return it }
+        parseReminder(cleaned, norm)?.let { return it }
         if (help.matches(norm)) return Parsed.Ok(Command.Help)
         if (readLastNote.matches(norm)) return Parsed.Ok(Command.ReadNotes(lastOnly = true))
         if (readNotes.matches(norm)) return Parsed.Ok(Command.ReadNotes(lastOnly = false))
@@ -348,6 +368,36 @@ internal object CommandParser {
             return Parsed.Ok(Command.RandomNumber(low, high))
         }
         return null
+    }
+
+    private fun parseEditNote(cleaned: String): Parsed? {
+        val m = editNote.matchEntire(cleaned) ?: return null
+        val position = NumberWords.replaceWords(m.groupValues[1].lowercase(Locale.ROOT)).trim().toIntOrNull()
+        if (position == null || position !in 1..100_000) return Parsed.Invalid("That note number isn't valid.")
+        val text = m.groupValues[2].trim().trimEnd('.', '!').trim()
+        if (text.isEmpty()) return Parsed.Invalid("What should the note say?")
+        return Parsed.Ok(Command.EditNote(position, text))
+    }
+
+    private fun parseReminder(cleaned: String, norm: String): Parsed? {
+        if (cancelReminder.matches(norm)) return Parsed.Ok(Command.CancelTimer)
+        if (reminderStatus.matches(norm)) return Parsed.Ok(Command.TimerStatus)
+        if (!remindAny.containsMatchIn(cleaned)) return null
+        remindIn.matchEntire(cleaned)?.let { return reminder(it.groupValues[1], it.groupValues[2]) }
+        remindTo.matchEntire(cleaned)?.let { return reminder(it.groupValues[2], it.groupValues[1]) }
+        return Parsed.Invalid(REMINDER_HINT)
+    }
+
+    private fun reminder(whenText: String, labelText: String): Parsed {
+        val found = DurationParser.extract(whenText.lowercase(Locale.ROOT))
+        val label = labelText.trim().trimEnd('.', '!').trim()
+        if (found == null || found.rest != DurationParser.MARKER || found.count != 1 || label.isEmpty()) {
+            return Parsed.Invalid(REMINDER_HINT)
+        }
+        if (found.seconds < DurationParser.MIN_SECONDS || found.seconds > DurationParser.MAX_SECONDS) {
+            return Parsed.Invalid("Reminders can be from 1 second to 24 hours away.")
+        }
+        return Parsed.Ok(Command.StartTimer(found.seconds, label))
     }
 
     private fun parseCreateNote(cleaned: String): Parsed? {

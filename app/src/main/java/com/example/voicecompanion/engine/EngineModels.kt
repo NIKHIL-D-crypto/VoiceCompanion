@@ -44,6 +44,9 @@ interface NoteStore {
 
     /** Deletes one note. Returns true only if it was really removed. */
     fun remove(id: Long): Boolean
+
+    /** Replaces one note's text. Returns true only if it was really saved. */
+    fun update(id: Long, text: String): Boolean
 }
 
 /** One countdown timer at a time. All calls happen on the main thread. */
@@ -51,13 +54,16 @@ interface TimerService {
     val isRunning: Boolean
 
     /** Returns false if the timer could not be started (for example one is already running). */
-    fun start(seconds: Long, onFinished: () -> Unit): Boolean
+    fun start(seconds: Long, label: String?, onFinished: () -> Unit): Boolean
 
     /** Returns true if a running timer was cancelled. */
     fun cancel(): Boolean
 
     /** Whole seconds left, or null when no timer is running. */
     fun remainingSeconds(): Long?
+
+    /** The reminder text of the running timer, or null for a plain timer. */
+    fun currentLabel(): String? = null
 
     /** Something the user should know about how reliable the timer is, or null if there is nothing to say. */
     fun limitation(): String? = null
