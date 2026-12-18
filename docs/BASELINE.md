@@ -29,11 +29,12 @@ Phase 0 task: record exactly what was built, so any installed APK can be traced 
 | 2 | 0.1.2 (code 3) | Input switch (Standard / On-device) and language switch for offline testing. Voice check also reports the default recognition service, Malayalam voices, and installed on-device speech languages. |
 | 3 | 0.2.0 (code 4) | Offline command engine (Phase 2): time, date, simple maths, notes (read, delete with confirmation), one timer, voice mute and speed. Asks for missing details and never reports a task done unless it was. Placeholder reply removed. Chat survives screen rotation. Unit tests added and run in CI. |
 | 4 | 0.3.0 (code 5) | Command engine grows: read, count and delete single notes (deleting asks first), unit conversion, date maths (tomorrow, in N days, days until a date or holiday), coin, dice and random numbers. 79 unit tests. |
+| 5 | 0.4.0 (code 6) | Reliable timer: uses Android's alarm system and a notification, so it rings when the app is closed or the phone is asleep. Adds the permissions USE_EXACT_ALARM (and SCHEDULE_EXACT_ALARM up to Android 12) and POST_NOTIFICATIONS. |
 
 ## Known limits at 0.3.0
 
 - Offline speech has still not been verified on the target phone. Run Voice check and the airplane-mode test, then record the results.
-- The timer uses an in-app handler: it may ring late if the phone is asleep and will not ring if Android closes the app. A reliable timer needs AlarmManager or a foreground service.
+- The timer survives closing the app and sleep, but not a phone restart or a force-stop. Without notification permission it only rings while the app is open. Unverified on a real phone.
 - Chat history is lost when the app is closed. It now survives screen rotation. Notes and voice settings are saved.
 - The Language switch affects speech input only; replies and the spoken voice stay in the phone's default language.
 - One timer at a time. Notes can be read and deleted (one or all, with confirmation) but not edited.

@@ -59,9 +59,9 @@ class CommandEngine(
         return execute(CommandParser.parse(text))
     }
 
-    /** Stops the timer and forgets any open question. Call when the app is closing. */
+    /** Forgets any open question and detaches the screen. A running timer is left running. */
     fun shutdown() {
-        timers.cancel()
+        timers.detach()
         pending = null
         asyncListener = null
     }
@@ -259,7 +259,8 @@ class CommandEngine(
             asyncListener?.invoke(EngineReply(Outcome.SUCCESS, "Time's up! Your timer for $label is done."))
         }
         if (!started) return failed("I couldn't start the timer, so none is running.")
-        return ok("Timer set for $label. $TIMER_CAVEAT", "Timer set for $label.")
+        val note = timers.limitation()
+        return ok(if (note == null) "Timer set for $label." else "Timer set for $label. $note", "Timer set for $label.")
     }
 
     private fun cancelTimer(): EngineReply =
@@ -451,9 +452,6 @@ class CommandEngine(
             "\u2022 Dates: \"what day is it in 10 days\", \"how many days until Christmas\"\n" +
             "\u2022 Chance: \"flip a coin\", \"roll a die\", \"pick a number between 1 and 10\"\n" +
             "\u2022 Voice: \"mute\", \"unmute\", \"speak faster\", \"speak slower\""
-
-        const val TIMER_CAVEAT =
-            "(Keep the app open: it may ring late if the phone is asleep, and won't ring if Android closes the app.)"
 
         const val HELP_SPOKEN =
             "I can tell you the time and date, do maths and unit conversions, keep notes, run a timer, " +

@@ -55,6 +55,8 @@ class MainActivity : ComponentActivity() {
     @Volatile private var ttsReady = false
     private lateinit var settings: PrefsSettings
     private lateinit var engine: CommandEngine
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -62,7 +64,7 @@ class MainActivity : ComponentActivity() {
         engine = CommandEngine(
             clock = Clock.systemDefaultZone(),
             notes = PrefsNoteStore(applicationContext),
-            timers = HandlerTimerService(),
+            timers = AlarmTimerService(applicationContext) { askForNotifications() },
             settings = settings,
         )
         tts = TextToSpeech(this) { status ->
@@ -87,6 +89,21 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    // Android 13+ needs permission to show the timer-finished notification.
+    private fun askForNotifications() {
+        if (Build.VERSION.SDK_INT >= 33) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        TimerEvents.appInForeground = true
+    }
+
+    override fun onStop() {
+        TimerEvents.appInForeground = false
+        super.onStop()
     }
 
     override fun onDestroy() {

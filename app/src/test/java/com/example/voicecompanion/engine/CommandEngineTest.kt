@@ -152,7 +152,7 @@ class CommandEngineTest {
     @Test fun startsStatusesAndCancelsATimer() {
         val set = say("set a timer for 5 minutes")
         assertEquals(Outcome.SUCCESS, set.outcome)
-        assertEquals("Timer set for 5 minutes. ${CommandEngine.TIMER_CAVEAT}", set.text)
+        assertEquals("Timer set for 5 minutes.", set.text)
         assertEquals("Timer set for 5 minutes.", set.spoken)
         assertEquals(300L, timers.lastSeconds)
 
@@ -263,11 +263,19 @@ class CommandEngineTest {
         assertEquals(Outcome.FAILED, say("   ").outcome)
     }
 
-    @Test fun shutdownStopsTheTimerAndTheListener() {
+    @Test fun shutdownLeavesTheTimerRunningButDropsTheListener() {
         say("set a timer for 5 minutes")
         engine.asyncListener = { }
         engine.shutdown()
-        assertFalse(timers.running)
+        assertTrue(timers.running)
+        assertTrue(timers.detached)
         assertNull(engine.asyncListener)
+    }
+
+    @Test fun timerReplyPassesOnAnyLimitation() {
+        timers.note = "(Allow notifications so it can ring when the app is closed.)"
+        val reply = say("set a timer for 1 minute")
+        assertEquals("Timer set for 1 minute. (Allow notifications so it can ring when the app is closed.)", reply.text)
+        assertEquals("Timer set for 1 minute.", reply.spoken)
     }
 }

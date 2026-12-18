@@ -48,6 +48,8 @@ class FakeTimerService : TimerService {
     var remaining = 0L
     var lastSeconds = 0L
     var failStart = false
+    var note: String? = null
+    var detached = false
     private var callback: (() -> Unit)? = null
 
     override val isRunning: Boolean get() = running
@@ -69,6 +71,12 @@ class FakeTimerService : TimerService {
     }
 
     override fun remainingSeconds(): Long? = if (running) remaining else null
+
+    override fun limitation(): String? = note
+
+    override fun detach() {
+        detached = true
+    }
 
     /** Pretends the countdown reached zero. */
     fun fire() {
