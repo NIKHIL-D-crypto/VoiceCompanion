@@ -471,9 +471,10 @@ class CommandEngine(
         } else {
             "I see ${plural(elements.size, "item")} on screen"
         }
-        return ok("$header:
-" + lines.joinToString("
-"), "$header.")
+        return ok(
+            "$header:\n" + lines.joinToString("\n"),
+            "$header."
+        )
     }
 
     private fun tapTarget(command: Command.TapTarget): EngineReply {
@@ -506,7 +507,7 @@ class CommandEngine(
     private fun uiReply(result: UiActionResult): EngineReply = when (result) {
         is UiActionResult.Done -> ok(result.summary)
         UiActionResult.ServiceDisabled -> failed(ACCESSIBILITY_OFF_HINT)
-        is UiActionResult.NotFound -> failed("I couldn't find "${result.target}" on screen.")
+        is UiActionResult.NotFound -> failed("I couldn't find \"${result.target}\" on screen.")
         is UiActionResult.Failed -> failed("I couldn't complete that action (${result.reason}).")
     }
 
