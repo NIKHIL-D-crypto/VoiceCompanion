@@ -1,6 +1,6 @@
 # Voice Companion — Android prototype
 
-A voice-first Android companion that works offline for a small set of everyday tasks. Version **0.3.0**.
+A voice-first Android companion that works offline for a small set of everyday tasks. Version **0.4.0**.
 
 ## What it can do now (no internet needed)
 
@@ -27,6 +27,7 @@ If a detail is missing ("set a timer"), it asks for it. Anything else gets a cle
 - **Voice check**: shows what speech input and output this phone supports (used for offline testing)
 - Speech input switch (Standard or on-device) and language switch, for offline testing
 - Notes and voice settings are stored privately on the phone. Nothing is sent anywhere.
+- The timer uses Android's alarm system and shows a notification when it ends (permissions: exact alarms and notifications)
 - GitHub Actions workflow that builds a debug APK and runs the unit tests
 
 ## Important: AI is not connected yet
@@ -37,7 +38,7 @@ Speech recognition availability and offline support depend on the Android device
 
 ## Known limits (0.3.0)
 
-- The timer works while the app is running. It may ring late if the phone is asleep and will not ring if Android closes the app.
+- The timer rings even if the app is closed or the phone is asleep, using a notification (allow notifications when asked). It is lost if the phone restarts or the app is force-stopped. If notifications are off, it only rings while the app is open.
 - The chat history is cleared when the app is closed (it now survives rotating the screen). Notes are kept.
 - The Language switch changes speech input only. Replies are English text, spoken in the phone's default voice.
 - Only one timer at a time. Notes can be read and deleted but not edited.
@@ -70,7 +71,7 @@ The workflow creates a debug APK. It is for testing, not a signed Play Store rel
 ## Next development milestones
 
 1. Verify offline speech on the target phone (Voice check, airplane mode) and record the results.
-2. Keep extending the command engine: a reliable timer (AlarmManager or a foreground service), reminders, editing notes, more preferences.
+2. Keep extending the command engine: reminders, editing notes, more preferences.
 3. Train and evaluate the project's own small model for understanding requests.
 4. Add chat history and local memory with Room.
 5. Add online AI through a secure backend (never put provider API keys in the APK).
