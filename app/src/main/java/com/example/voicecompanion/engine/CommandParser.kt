@@ -33,6 +33,7 @@ internal sealed class Command {
     object FlipCoin : Command()
     data class RollDie(val sides: Int) : Command()
     data class RandomNumber(val min: Long, val max: Long) : Command()
+    data class OpenApp(val appName: String) : Command()
 }
 
 internal sealed class Parsed {
@@ -240,6 +241,12 @@ internal object CommandParser {
     private val implicitCalcPrefix = Regex("^(?:what is|what are|what does|tell me|give me|find)\\s+")
     private val calcSuffix = Regex("\\s+(?:equals?|is)$")
 
+    private val openApp = Regex(
+        "^(?:open|launch)(?: the)?(?: app)? (.+?)(?: app)?$",
+        ignoreCase,
+    )
+    private val openAppBare = Regex("^(?:open|launch)(?: (?:an?|the) app)?$", ignoreCase)
+
     const val CALC_HINT = "I couldn't understand that sum. Try something like \"calculate 12 times 5\"."
 
     // ---------------------------------------------------------------- parsing
@@ -273,6 +280,7 @@ internal object CommandParser {
         parseConversion(norm)?.let { return it }
         parseDates(norm)?.let { return it }
         parseRandom(norm)?.let { return it }
+        parseOpenApp(cleaned)?.let { return it }
 
         return parseCalculation(norm)
     }
@@ -429,6 +437,14 @@ internal object CommandParser {
             return Parsed.Invalid("Timers can run from 1 second to 24 hours.")
         }
         return Parsed.Ok(Command.StartTimer(found.seconds))
+    }
+
+    private fun parseOpenApp(cleaned: String): Parsed? {
+        if (openAppBare.matches(cleaned)) return Parsed.Invalid("Which app should I open?")
+        val m = openApp.matchEntire(cleaned) ?: return null
+        val name = m.groupValues[1].trim().trimEnd('.', '!').trim()
+        if (name.isEmpty()) return Parsed.Invalid("Which app should I open?")
+        return Parsed.Ok(Command.OpenApp(name))
     }
 
     private fun parseCalculation(norm: String): Parsed {

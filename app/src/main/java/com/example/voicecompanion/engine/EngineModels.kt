@@ -86,3 +86,16 @@ interface Settings {
         const val SPEECH_RATE_STEP = 0.25f
     }
 }
+
+/** Result of trying to open another installed app by name. */
+sealed class AppLaunchResult {
+    data class Opened(val displayName: String) : AppLaunchResult()
+    data class NotFound(val query: String) : AppLaunchResult()
+    data class Ambiguous(val matches: List<String>) : AppLaunchResult()
+    data class Failed(val reason: String) : AppLaunchResult()
+}
+
+/** Opens another app on the device. Never claims Opened unless the launch intent actually started. */
+interface AppLauncher {
+    fun open(appName: String): AppLaunchResult
+}
