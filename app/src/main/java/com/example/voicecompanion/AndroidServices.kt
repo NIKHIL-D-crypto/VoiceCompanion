@@ -1,14 +1,10 @@
 package com.example.voicecompanion
 
 import android.content.Context
-import android.os.Handler
-import android.os.Looper
-import android.os.SystemClock
 import com.example.voicecompanion.engine.Note
 import com.example.voicecompanion.engine.NoteCodec
 import com.example.voicecompanion.engine.NoteStore
 import com.example.voicecompanion.engine.Settings
-import com.example.voicecompanion.engine.TimerService
 
 /**
  * Notes kept in the app's private storage (never backed up, never sent anywhere). Every write is
@@ -64,46 +60,4 @@ class PrefsSettings(context: Context) : Settings {
             field = value.coerceIn(Settings.MIN_SPEECH_RATE, Settings.MAX_SPEECH_RATE)
             prefs.edit().putFloat("speech_rate", field).apply()
         }
-}
-
-/**
- * One countdown timer, run with a main-thread [Handler]. It works while the app process is alive.
- * It may ring late if the phone is asleep and it cannot ring if Android closes the app; a timer
- * that survives both needs AlarmManager or a foreground service (a later step).
- */
-class HandlerTimerService : TimerService {
-    private val handler = Handler(Looper.getMainLooper())
-    private var task: Runnable? = null
-    private var endsAtElapsedMs = 0L
-
-    override val isRunning: Boolean get() = task != null
-
-    override fun start(seconds: Long, onFinished: () -> Unit): Boolean {
-        if (task != null) return false
-        val delayMs = seconds * 1000L
-        val runnable = Runnable {
-            task = null
-            onFinished()
-        }
-        task = runnable
-        endsAtElapsedMs = SystemClock.elapsedRealtime() + delayMs
-        if (!handler.postDelayed(runnable, delayMs)) {
-            task = null
-            return false
-        }
-        return true
-    }
-
-    override fun cancel(): Boolean {
-        val running = task ?: return false
-        handler.removeCallbacks(running)
-        task = null
-        return true
-    }
-
-    override fun remainingSeconds(): Long? {
-        if (task == null) return null
-        val leftMs = endsAtElapsedMs - SystemClock.elapsedRealtime()
-        return if (leftMs <= 0) 0L else (leftMs + 999) / 1000
-    }
 }
