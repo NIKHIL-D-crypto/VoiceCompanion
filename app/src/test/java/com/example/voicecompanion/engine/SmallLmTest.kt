@@ -41,6 +41,16 @@ private class ScriptedUiController(
         return UiActionResult.Done("Typed \"$text\".")
     }
 
+    override fun goBack(): UiActionResult {
+        actions += "back"
+        return UiActionResult.Done("Went back.")
+    }
+
+    override fun scroll(down: Boolean): UiActionResult {
+        actions += if (down) "scrollDown" else "scrollUp"
+        return UiActionResult.Done(if (down) "Scrolled down." else "Scrolled up.")
+    }
+
     override fun openSettings(): Boolean = true
 }
 
@@ -162,5 +172,62 @@ class SmallLmTest {
         val reply = engine.executeLmOutput("TYPE_INTO Search | jazz")
         assertEquals(Outcome.SUCCESS, reply.outcome)
         assertEquals(listOf("type:Search:jazz"), ui.actions)
+    }
+
+    @Test fun debugLmCommandsWorkLiveFromChat() {
+        val ui = ScriptedUiController(
+            isEnabled = true,
+            elements = listOf(
+                UiElement(1, "Search", editable = true, clickable = true),
+                UiElement(2, "Play", editable = false, clickable = true),
+            ),
+        )
+        val engine = CommandEngine(
+            clock = TestClock(),
+            notes = FakeNoteStore(),
+            timers = FakeTimerService(),
+            settings = FakeSettings(),
+            locale = Locale.US,
+            ui = ui,
+        )
+
+        val promptReply = engine.handle("lm prompt start music")
+        assertEquals(Outcome.SUCCESS, promptReply.outcome)
+        assertTrue(promptReply.text.contains("[2] Play (btn)"))
+        assertTrue(promptReply.text.contains("USER: start music"))
+        assertEquals("Prompt is on screen.", promptReply.spoken)
+
+        val execReply = engine.handle("lm exec CLICK 2")
+        assertEquals(Outcome.SUCCESS, execReply.outcome)
+        assertEquals("Tapped Play.", execReply.text)
+        assertEquals(listOf("clickId:2"), ui.actions)
+
+        val bare = engine.handle("lm")
+        assertEquals(Outcome.FAILED, bare.outcome)
+
+        assertEquals(
+            Parsed.Ok(Command.CreateNote("lm exec CLICK 2")),
+            CommandParser.parse("take a note lm exec CLICK 2"),
+        )
+    }
+
+    @Test fun parsesAndExecutesBackAndScrollLmActions() {
+        assertEquals(LmAction.GoBack, SmallLmProtocol.parseAction("BACK"))
+        assertEquals(LmAction.Scroll(down = true), SmallLmProtocol.parseAction("SCROLL_DOWN"))
+        assertEquals(LmAction.Scroll(down = false), SmallLmProtocol.parseAction("SCROLL_UP"))
+
+        val ui = ScriptedUiController(isEnabled = true)
+        val engine = CommandEngine(
+            clock = TestClock(),
+            notes = FakeNoteStore(),
+            timers = FakeTimerService(),
+            settings = FakeSettings(),
+            locale = Locale.US,
+            ui = ui,
+        )
+        assertEquals(Outcome.SUCCESS, engine.handle("lm exec BACK").outcome)
+        assertEquals(Outcome.SUCCESS, engine.handle("lm exec SCROLL_DOWN").outcome)
+        assertEquals(Outcome.SUCCESS, engine.handle("lm exec SCROLL_UP").outcome)
+        assertEquals(listOf("back", "scrollDown", "scrollUp"), ui.actions)
     }
 }
