@@ -1,25 +1,65 @@
 package com.example.voicecompanion
 
+import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.provider.Settings
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.view.Gravity
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import android.widget.TextView
+import android.widget.Toast
+import androidx.core.content.ContextCompat
+import com.example.voicecompanion.engine.CommandEngine
 import com.example.voicecompanion.engine.UiActionResult
 import com.example.voicecompanion.engine.UiController
 import com.example.voicecompanion.engine.UiElement
+import java.time.Clock
+import java.util.Locale
 
 /**
- * Reads interactive elements on the active screen and performs click/type actions when enabled
- * by the user in Android Accessibility settings.
- * shortcut: stateless re-walk per command (no gesture/scroll support yet), upgrade in Step 3 if needed.
+ * Reads interactive elements on the active screen, performs click/type/navigation actions,
+ * and shows a floating Talk button via TYPE_ACCESSIBILITY_OVERLAY for full-screen app control.
  */
 class CompanionAccessibilityService : AccessibilityService() {
+    private var windowManager: WindowManager? = null
+    private var talkButton: TextView? = null
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var tts: TextToSpeech? = null
+    @Volatile private var ttsReady = false
+    private var overlaySettings: PrefsSettings? = null
+    private var overlayEngine: CommandEngine? = null
+    private var listening = false
+
     override fun onServiceConnected() {
         instance = this
+        val settings = PrefsSettings(applicationContext)
+        overlaySettings = settings
+        overlayEngine = CommandEngine(
+            clock = Clock.systemDefaultZone(),
+            notes = PrefsNoteStore(applicationContext),
+            timers = AlarmTimerService(applicationContext) {},
+            settings = settings,
+            apps = AndroidAppController(applicationContext),
+            ui = AndroidUiController(applicationContext),
+        )
+        tts = TextToSpeech(this) { status ->
+            ttsReady = status == TextToSpeech.SUCCESS
+            if (ttsReady) tts?.language = Locale.getDefault()
+        }
+        attachOverlay()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -29,14 +69,169 @@ class CompanionAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onUnbind(intent: Intent?): Boolean {
+        cleanupOverlay()
         if (instance === this) instance = null
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        cleanupOverlay()
         if (instance === this) instance = null
         super.onDestroy()
     }
+
+    // ---------------------------------------------------------------- floating Talk overlay
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun attachOverlay() {
+        if (talkButton != null) return
+        val wm = getSystemService(WINDOW_SERVICE) as? WindowManager ?: return
+        windowManager = wm
+
+        val button = TextView(this).apply {
+            text = "Talk"
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            gravity = Gravity.CENTER
+            background = pillDrawable(Color.parseColor("#293A70"))
+            width = dp(56)
+            height = dp(56)
+            elevation = dp(6).toFloat()
+            contentDescription = "Voice Companion Talk"
+            setOnClickListener { toggleListening() }
+            setOnLongClickListener {
+                removeOverlay()
+                toast("Floating Talk hidden. Toggle App Control off/on to restore.")
+                true
+            }
+        }
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            x = dp(12)
+            y = 0
+        }
+
+        runCatching {
+            wm.addView(button, params)
+            talkButton = button
+        }
+    }
+
+    private fun pillDrawable(fillColor: Int): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(fillColor)
+        setStroke(dp(2), Color.parseColor("#91A7FF"))
+    }
+
+    private fun setListeningUi(active: Boolean) {
+        listening = active
+        talkButton?.apply {
+            text = if (active) "Stop" else "Talk"
+            background = pillDrawable(Color.parseColor(if (active) "#B3261E" else "#293A70"))
+        }
+    }
+
+    private fun toggleListening() {
+        if (listening) {
+            speechRecognizer?.cancel()
+            setListeningUi(false)
+            return
+        }
+        val hasMic = ContextCompat.checkSelfPermission(
+            this, Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMic) {
+            toast("Open Voice Companion and tap Talk once to allow microphone.")
+            return
+        }
+        val recognizer = ensureRecognizer()
+        if (recognizer == null) {
+            toast("Speech recognition is unavailable on this device.")
+            return
+        }
+        tts?.stop()
+        setListeningUi(true)
+        val started = runCatching {
+            recognizer.startListening(
+                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                },
+            )
+        }
+        if (started.isFailure) {
+            setListeningUi(false)
+            toast("Could not start microphone.")
+        }
+    }
+
+    private fun ensureRecognizer(): SpeechRecognizer? {
+        speechRecognizer?.let { return it }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) return null
+        val recognizer = runCatching { SpeechRecognizer.createSpeechRecognizer(this) }.getOrNull() ?: return null
+        recognizer.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onPartialResults(partialResults: Bundle?) {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+            override fun onError(error: Int) {
+                setListeningUi(false)
+                toast("Didn't catch that (error $error).")
+            }
+            override fun onResults(results: Bundle?) {
+                setListeningUi(false)
+                val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                if (spoken.isNullOrBlank()) {
+                    toast("No speech detected.")
+                    return
+                }
+                val reply = overlayEngine?.handle(spoken) ?: return
+                toast(reply.text)
+                val settings = overlaySettings
+                if (ttsReady && settings?.voiceReplies != false) {
+                    if (settings != null) tts?.setSpeechRate(settings.speechRate)
+                    tts?.speak(reply.spoken, TextToSpeech.QUEUE_FLUSH, null, "overlay_reply")
+                }
+            }
+        })
+        speechRecognizer = recognizer
+        return recognizer
+    }
+
+    private fun removeOverlay() {
+        val view = talkButton ?: return
+        talkButton = null
+        runCatching { windowManager?.removeView(view) }
+    }
+
+    private fun cleanupOverlay() {
+        setListeningUi(false)
+        removeOverlay()
+        runCatching { speechRecognizer?.destroy() }
+        speechRecognizer = null
+        runCatching { tts?.stop(); tts?.shutdown() }
+        tts = null
+        ttsReady = false
+        overlayEngine?.shutdown()
+        overlayEngine = null
+    }
+
+    private fun toast(message: String) {
+        Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
+    }
+
+    // ---------------------------------------------------------------- UI actions
 
     fun readElements(): List<UiElement> = collectInteractiveNodes().map { it.first }
 
@@ -117,7 +312,7 @@ class CompanionAccessibilityService : AccessibilityService() {
     }
 
     private fun activeRoot(): AccessibilityNodeInfo? {
-        // In split-screen, prefer the other visible app window over Voice Companion itself.
+        // Prefer another visible app window over Voice Companion itself.
         val otherRoot = windows
             ?.firstOrNull { win ->
                 win.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
