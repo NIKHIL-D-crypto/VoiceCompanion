@@ -38,6 +38,10 @@ internal sealed class Command {
     data class TapTarget(val target: String, val index: Int? = null) : Command()
     data class TypeText(val text: String, val target: String? = null) : Command()
     object OpenControlSettings : Command()
+    data class DebugLmPrompt(val utterance: String) : Command()
+    data class DebugLmExec(val rawAction: String) : Command()
+    object GoBack : Command()
+    data class Scroll(val down: Boolean) : Command()
 }
 
 internal sealed class Parsed {
@@ -245,6 +249,13 @@ internal object CommandParser {
     private val implicitCalcPrefix = Regex("^(?:what is|what are|what does|tell me|give me|find)\\s+")
     private val calcSuffix = Regex("\\s+(?:equals?|is)$")
 
+    private val lmPrompt = Regex("^lm prompt (.+)$", ignoreCase)
+    private val lmExec = Regex("^lm exec (.+)$", ignoreCase)
+    private val lmBare = Regex("^lm(?: prompt| exec)?$", ignoreCase)
+
+    private val goBack = Regex("^(?:go|press|navigate) back$")
+    private val scrollDown = Regex("^scroll down$")
+    private val scrollUp = Regex("^scroll up$")
     private val readScreen = Regex(
         "^(?:read|show|list|scan)(?: the)? screen$|^what is on(?: the)? screen$",
     )
@@ -299,6 +310,7 @@ internal object CommandParser {
         parseConversion(norm)?.let { return it }
         parseDates(norm)?.let { return it }
         parseRandom(norm)?.let { return it }
+        parseLmDebug(cleaned)?.let { return it }
         parseScreenControl(cleaned, norm)?.let { return it }
         parseOpenApp(cleaned)?.let { return it }
 
@@ -459,8 +471,32 @@ internal object CommandParser {
         return Parsed.Ok(Command.StartTimer(found.seconds))
     }
 
+    private fun parseLmDebug(cleaned: String): Parsed? {
+        if (lmBare.matches(cleaned)) return Parsed.Invalid("Use \"lm prompt <text>\" or \"lm exec <ACTION>\".")
+        lmPrompt.matchEntire(cleaned)?.let { m ->
+            val utterance = m.groupValues[1].trim()
+            return if (utterance.isEmpty()) {
+                Parsed.Invalid("Use \"lm prompt <text>\".")
+            } else {
+                Parsed.Ok(Command.DebugLmPrompt(utterance))
+            }
+        }
+        lmExec.matchEntire(cleaned)?.let { m ->
+            val raw = m.groupValues[1].trim()
+            return if (raw.isEmpty()) {
+                Parsed.Invalid("Use \"lm exec <ACTION>\".")
+            } else {
+                Parsed.Ok(Command.DebugLmExec(raw))
+            }
+        }
+        return null
+    }
+
     private fun parseScreenControl(cleaned: String, norm: String): Parsed? {
         if (readScreen.matches(norm)) return Parsed.Ok(Command.ReadScreen)
+        if (goBack.matches(norm)) return Parsed.Ok(Command.GoBack)
+        if (scrollDown.matches(norm)) return Parsed.Ok(Command.Scroll(down = true))
+        if (scrollUp.matches(norm)) return Parsed.Ok(Command.Scroll(down = false))
         if (openControlSettings.matches(norm)) return Parsed.Ok(Command.OpenControlSettings)
         if (tapBare.matches(cleaned)) return Parsed.Invalid("What should I tap?")
         tapTarget.matchEntire(cleaned)?.let { m ->

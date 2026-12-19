@@ -23,6 +23,8 @@ sealed class LmAction {
     data class ClickLabel(val label: String) : LmAction()
     data class TypeText(val text: String, val target: String? = null) : LmAction()
     object ReadScreen : LmAction()
+    object GoBack : LmAction()
+    data class Scroll(val down: Boolean) : LmAction()
     data class Clarify(val question: String) : LmAction()
     object Unsupported : LmAction()
 }
@@ -94,6 +96,9 @@ object SmallLmProtocol {
                 }
             }
             "READ_SCREEN" -> LmAction.ReadScreen
+            "BACK" -> LmAction.GoBack
+            "SCROLL_DOWN" -> LmAction.Scroll(down = true)
+            "SCROLL_UP" -> LmAction.Scroll(down = false)
             "CLARIFY" -> if (arg.isNotEmpty()) LmAction.Clarify(arg) else LmAction.Unsupported
             "UNSUPPORTED" -> LmAction.Unsupported
             else -> LmAction.Unsupported

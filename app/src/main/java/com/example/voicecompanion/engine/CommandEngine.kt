@@ -41,6 +41,7 @@ class CommandEngine(
         class NoteText(at: Instant) : Pending(at)
         class ConfirmClearNotes(at: Instant) : Pending(at)
         class ConfirmDeleteNote(at: Instant, val noteId: Long, val position: Int) : Pending(at)
+        class ConfirmTap(at: Instant, val command: Command.TapTarget, val label: String) : Pending(at)
     }
 
     private var pending: Pending? = null
@@ -128,6 +129,20 @@ class CommandEngine(
                     "Please say yes to delete your ${plural(count, "note")}, or no to keep them.",
                 )
             }
+            is Pending.ConfirmTap -> {
+                if (YES.matches(norm)) {
+                    pending = null
+                    return performTap(waiting.command)
+                }
+                if (NO.matches(norm) || CANCEL.matches(norm)) {
+                    pending = null
+                    return ok("Okay, I didn't tap \"${waiting.label}\".")
+                }
+                EngineReply(
+                    Outcome.NEEDS_CONFIRMATION,
+                    "Please say yes to tap \"${waiting.label}\", or no to cancel.",
+                )
+            }
         }
     }
 
@@ -182,6 +197,10 @@ class CommandEngine(
         is Command.TapTarget -> tapTarget(command)
         is Command.TypeText -> typeText(command)
         Command.OpenControlSettings -> openControlSettings()
+        is Command.DebugLmPrompt -> ok(buildLmPrompt(command.utterance), "Prompt is on screen.")
+        is Command.DebugLmExec -> executeLmOutput(command.rawAction)
+        Command.GoBack -> goBack()
+        is Command.Scroll -> scrollScreen(command.down)
     }
 
     private fun currentTime(): EngineReply {
@@ -481,6 +500,24 @@ class CommandEngine(
 
     private fun tapTarget(command: Command.TapTarget): EngineReply {
         val controller = ui ?: return failed("Screen control isn't connected yet.")
+        if (!controller.isEnabled) return failed(ACCESSIBILITY_OFF_HINT)
+        val resolvedLabel = if (command.index != null) {
+            controller.readScreen().firstOrNull { it.id == command.index }?.label
+        } else {
+            command.target.trim()
+        }
+        if (resolvedLabel != null && RISKY_TAP_LABEL.containsMatchIn(resolvedLabel)) {
+            pending = Pending.ConfirmTap(clock.instant(), command, resolvedLabel)
+            return EngineReply(
+                Outcome.NEEDS_CONFIRMATION,
+                "Tap \"$resolvedLabel\"? Say yes to confirm or no to cancel.",
+            )
+        }
+        return performTap(command)
+    }
+
+    private fun performTap(command: Command.TapTarget): EngineReply {
+        val controller = ui ?: return failed("Screen control isn't connected yet.")
         val result = if (command.index != null) {
             controller.clickById(command.index)
         } else {
@@ -506,6 +543,16 @@ class CommandEngine(
         }
     }
 
+    private fun goBack(): EngineReply {
+        val controller = ui ?: return failed("Screen control isn't connected yet.")
+        return uiReply(controller.goBack())
+    }
+
+    private fun scrollScreen(down: Boolean): EngineReply {
+        val controller = ui ?: return failed("Screen control isn't connected yet.")
+        return uiReply(controller.scroll(down))
+    }
+
     private fun uiReply(result: UiActionResult): EngineReply = when (result) {
         is UiActionResult.Done -> ok(result.summary)
         UiActionResult.ServiceDisabled -> failed(ACCESSIBILITY_OFF_HINT)
@@ -526,6 +573,8 @@ class CommandEngine(
         is LmAction.ClickLabel -> tapTarget(Command.TapTarget(action.label, null))
         is LmAction.TypeText -> typeText(Command.TypeText(action.text, action.target))
         LmAction.ReadScreen -> readScreen()
+        LmAction.GoBack -> goBack()
+        is LmAction.Scroll -> scrollScreen(action.down)
         is LmAction.Clarify -> EngineReply(Outcome.NEEDS_INFO, action.question)
         LmAction.Unsupported -> EngineReply(Outcome.UNSUPPORTED, UNSUPPORTED_TEXT)
     }
@@ -565,6 +614,10 @@ class CommandEngine(
         )
         private val NO = Regex("^(?:no|nope|no thanks|dont|do not|keep them|keep it)$")
         private val BARE_NUMBER = Regex("^\\d+(?:\\.\\d+)?$")
+        private val RISKY_TAP_LABEL = Regex(
+            "\\b(?:delete|remove|erase|uninstall|send|pay|buy|purchase|transfer|submit|reset|clear|order|checkout)\\b",
+            RegexOption.IGNORE_CASE,
+        )
 
         const val UNSUPPORTED_TEXT =
             "Sorry, I can't do that yet. I can tell the time and date, do maths and unit conversions, keep notes, " +
