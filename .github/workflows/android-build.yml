@@ -43,6 +43,8 @@ jobs:
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             mkdir -p ~/.android
             echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
+          fi
+
       - name: Run unit tests
         run: gradle --no-daemon :app:testDebugUnitTest
 
