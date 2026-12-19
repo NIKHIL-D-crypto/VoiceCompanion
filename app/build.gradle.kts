@@ -11,7 +11,7 @@ android {
         applicationId = "com.example.voicecompanion"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
+        versionCode = maxOf(7, System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 7)
         versionName = "0.5.0"
     }
 
