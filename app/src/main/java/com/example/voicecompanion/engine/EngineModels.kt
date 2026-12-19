@@ -123,5 +123,7 @@ interface UiController {
     fun clickByLabel(label: String): UiActionResult
     fun clickById(id: Int): UiActionResult
     fun typeInto(target: String?, text: String): UiActionResult
+    fun goBack(): UiActionResult
+    fun scroll(down: Boolean): UiActionResult
     fun openSettings(): Boolean
 }

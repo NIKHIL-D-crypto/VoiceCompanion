@@ -51,6 +51,18 @@ private class FakeUiController : UiController {
         }
     }
 
+    override fun goBack(): UiActionResult {
+        if (!isEnabled) return UiActionResult.ServiceDisabled
+        actions += "back"
+        return UiActionResult.Done("Went back.")
+    }
+
+    override fun scroll(down: Boolean): UiActionResult {
+        if (!isEnabled) return UiActionResult.ServiceDisabled
+        actions += if (down) "scrollDown" else "scrollUp"
+        return UiActionResult.Done(if (down) "Scrolled down." else "Scrolled up.")
+    }
+
     override fun openSettings(): Boolean {
         settingsOpened = true
         return true
@@ -186,5 +198,49 @@ class AppControlTest {
         val settings = engine.handle("open accessibility settings")
         assertEquals(Outcome.SUCCESS, settings.outcome)
         assertTrue(ui.settingsOpened)
+    }
+
+    @Test fun navigatesBackAndScrolls() {
+        val ui = FakeUiController()
+        val engine = engineWith(ui = ui)
+
+        assertEquals(Outcome.SUCCESS, engine.handle("go back").outcome)
+        assertEquals(Outcome.SUCCESS, engine.handle("scroll down").outcome)
+        assertEquals(Outcome.SUCCESS, engine.handle("scroll up").outcome)
+        assertEquals(listOf("back", "scrollDown", "scrollUp"), ui.actions)
+    }
+
+    @Test fun riskyTapRequiresConfirmationAndRespectsYesOrNo() {
+        val ui = FakeUiController().apply {
+            elements = listOf(
+                UiElement(1, "Play", editable = false, clickable = true),
+                UiElement(2, "Delete account", editable = false, clickable = true),
+                UiElement(3, "Pay Now", editable = false, clickable = true),
+            )
+        }
+        val engine = engineWith(ui = ui)
+
+        // Safe label executes immediately
+        assertEquals(Outcome.SUCCESS, engine.handle("tap Play").outcome)
+        assertEquals(listOf("clickLabel:Play"), ui.actions)
+
+        // Risky label by ID asks for confirmation, and "no" cancels without clicking
+        val askDelete = engine.handle("tap 2")
+        assertEquals(Outcome.NEEDS_CONFIRMATION, askDelete.outcome)
+        assertTrue(askDelete.text.contains("Delete account"))
+        assertEquals(listOf("clickLabel:Play"), ui.actions)
+
+        val cancel = engine.handle("no")
+        assertEquals(Outcome.SUCCESS, cancel.outcome)
+        assertEquals(listOf("clickLabel:Play"), ui.actions)
+
+        // Risky LM click asks for confirmation, and "yes" executes
+        val askPay = engine.handle("lm exec CLICK 3")
+        assertEquals(Outcome.NEEDS_CONFIRMATION, askPay.outcome)
+        assertTrue(askPay.text.contains("Pay Now"))
+
+        val confirm = engine.handle("yes")
+        assertEquals(Outcome.SUCCESS, confirm.outcome)
+        assertEquals(listOf("clickLabel:Play", "clickId:3"), ui.actions)
     }
 }

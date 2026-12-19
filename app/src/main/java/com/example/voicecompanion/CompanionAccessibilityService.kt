@@ -84,6 +84,38 @@ class CompanionAccessibilityService : AccessibilityService() {
         }
     }
 
+    fun goBack(): UiActionResult =
+        if (performGlobalAction(GLOBAL_ACTION_BACK)) {
+            UiActionResult.Done("Went back.")
+        } else {
+            UiActionResult.Failed("the system ignored back")
+        }
+
+    fun scroll(down: Boolean): UiActionResult {
+        val root = activeRoot() ?: return UiActionResult.NotFound("scrollable area")
+        val target = findScrollable(root, 0) ?: return UiActionResult.NotFound("scrollable area")
+        val action = if (down) {
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+        } else {
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        }
+        return if (target.performAction(action)) {
+            UiActionResult.Done(if (down) "Scrolled down." else "Scrolled up.")
+        } else {
+            UiActionResult.Failed("already at the edge or cannot scroll")
+        }
+    }
+
+    private fun findScrollable(node: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {
+        if (depth > MAX_DEPTH) return null
+        if (node.isVisibleToUser && node.isScrollable) return node
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            findScrollable(child, depth + 1)?.let { return it }
+        }
+        return null
+    }
+
     private fun activeRoot(): AccessibilityNodeInfo? {
         // In split-screen, prefer the other visible app window over Voice Companion itself.
         val otherRoot = windows
@@ -179,6 +211,12 @@ class AndroidUiController(private val context: Context) : UiController {
 
     override fun typeInto(target: String?, text: String): UiActionResult =
         CompanionAccessibilityService.instance?.typeInto(target, text) ?: UiActionResult.ServiceDisabled
+
+    override fun goBack(): UiActionResult =
+        CompanionAccessibilityService.instance?.goBack() ?: UiActionResult.ServiceDisabled
+
+    override fun scroll(down: Boolean): UiActionResult =
+        CompanionAccessibilityService.instance?.scroll(down) ?: UiActionResult.ServiceDisabled
 
     override fun openSettings(): Boolean = runCatching {
         context.startActivity(
