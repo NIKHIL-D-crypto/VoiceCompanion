@@ -31,6 +31,7 @@ class CommandEngine(
     private val random: Random = Random.Default,
     private val apps: AppLauncher? = null,
     private val ui: UiController? = null,
+    private val lm: SmallLmResolver? = null,
 ) {
     /** Called for things that happen later, such as a timer finishing. */
     var asyncListener: ((EngineReply) -> Unit)? = null
@@ -58,7 +59,11 @@ class CommandEngine(
                 handlePending(waiting, text)?.let { return it }
             }
         }
-        return execute(CommandParser.parse(text))
+        val parsed = CommandParser.parse(text)
+        if (parsed == Parsed.Unsupported && lm != null) {
+            return resolveWithSmallLm(text)
+        }
+        return execute(parsed)
     }
 
     /** Forgets any open question and detaches the screen. A running timer is left running. */
@@ -471,10 +476,7 @@ class CommandEngine(
         } else {
             "I see ${plural(elements.size, "item")} on screen"
         }
-        return ok(
-            "$header:\n" + lines.joinToString("\n"),
-            "$header."
-        )
+        return ok("$header:\n" + lines.joinToString("\n"), "$header.")
     }
 
     private fun tapTarget(command: Command.TapTarget): EngineReply {
@@ -509,6 +511,29 @@ class CommandEngine(
         UiActionResult.ServiceDisabled -> failed(ACCESSIBILITY_OFF_HINT)
         is UiActionResult.NotFound -> failed("I couldn't find \"${result.target}\" on screen.")
         is UiActionResult.Failed -> failed("I couldn't complete that action (${result.reason}).")
+    }
+
+    /** Builds the compact prompt for an external/async small LM using the current screen state. */
+    fun buildLmPrompt(input: String): String {
+        val screen = if (ui?.isEnabled == true) ui.readScreen() else emptyList()
+        return SmallLmProtocol.buildPrompt(input, screen)
+    }
+
+    /** Executes one raw output line returned by a small LM using the engine's verified handlers. */
+    fun executeLmOutput(rawOutput: String?): EngineReply = when (val action = SmallLmProtocol.parseAction(rawOutput)) {
+        is LmAction.OpenApp -> openApp(action.appName)
+        is LmAction.ClickId -> tapTarget(Command.TapTarget(action.id.toString(), action.id))
+        is LmAction.ClickLabel -> tapTarget(Command.TapTarget(action.label, null))
+        is LmAction.TypeText -> typeText(Command.TypeText(action.text, action.target))
+        LmAction.ReadScreen -> readScreen()
+        is LmAction.Clarify -> EngineReply(Outcome.NEEDS_INFO, action.question)
+        LmAction.Unsupported -> EngineReply(Outcome.UNSUPPORTED, UNSUPPORTED_TEXT)
+    }
+
+    private fun resolveWithSmallLm(text: String): EngineReply {
+        val resolver = lm ?: return EngineReply(Outcome.UNSUPPORTED, UNSUPPORTED_TEXT)
+        val raw = runCatching { resolver.resolve(buildLmPrompt(text)) }.getOrNull()
+        return executeLmOutput(raw)
     }
 
     // ---------------------------------------------------------------- helpers
