@@ -622,7 +622,7 @@ class CommandEngine(
     private fun setTvBrand(rawBrand: String): EngineReply {
         val controller = ir ?: return failed("IR control isn't available on this device.")
         val normalized = IrCodes.normalizeBrand(rawBrand)
-            ?: return failed("I don't have built-in TV codes for "$rawBrand" yet. Supported brands: ${IrCodes.supportedBrands.joinToString(", ")}.")
+            ?: return failed("I don't have built-in TV codes for \"$rawBrand\" yet. Supported brands: ${IrCodes.supportedBrands.joinToString(", ")}.")
         controller.defaultBrand = normalized
         return ok("Default TV brand set to $normalized.")
     }
