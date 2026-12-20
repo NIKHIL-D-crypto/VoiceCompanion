@@ -154,3 +154,23 @@ fun humanizeViewId(rawId: String?): String? {
     if (joined.lowercase() in genericContainers) return null
     return joined.replaceFirstChar { it.uppercase() }
 }
+
+/** One infrared burst: carrier frequency in Hz and alternating on/off durations in microseconds. */
+class IrSignal(
+    val frequencyHz: Int,
+    val pattern: IntArray,
+)
+
+/** Result of attempting to transmit an IR signal through the phone's built-in emitter. */
+sealed class IrResult {
+    object Sent : IrResult()
+    object NoEmitter : IrResult()
+    data class Failed(val reason: String) : IrResult()
+}
+
+/** Bridges the engine to Android's ConsumerIrManager. Never claims Sent unless transmit succeeded. */
+interface IrController {
+    val hasEmitter: Boolean
+    var defaultBrand: String
+    fun transmit(signal: IrSignal): IrResult
+}

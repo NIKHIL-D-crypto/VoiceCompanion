@@ -32,6 +32,7 @@ class CommandEngine(
     private val apps: AppLauncher? = null,
     private val ui: UiController? = null,
     private val lm: SmallLmResolver? = null,
+    private val ir: IrController? = null,
 ) {
     /** Called for things that happen later, such as a timer finishing. */
     var asyncListener: ((EngineReply) -> Unit)? = null
@@ -65,6 +66,24 @@ class CommandEngine(
             return resolveWithSmallLm(text)
         }
         return execute(parsed)
+    }
+
+    /**
+     * Picks the first speech-recognition hypothesis the engine understands,
+     * falling back to the top hypothesis if none match.
+     */
+    fun pickBestTranscript(candidates: List<String>): String? {
+        val clean = candidates.map { it.trim() }.filter { it.isNotEmpty() }
+        if (clean.isEmpty()) return null
+        val waiting = pending
+        if (waiting is Pending.ConfirmClearNotes || waiting is Pending.ConfirmDeleteNote || waiting is Pending.ConfirmTap) {
+            return clean.firstOrNull { c ->
+                val n = CommandParser.cleanAndNormalize(c)
+                YES.matches(n) || NO.matches(n) || CANCEL.matches(n)
+            } ?: clean.first()
+        }
+        if (waiting != null) return clean.first()
+        return clean.firstOrNull { CommandParser.parse(it) != Parsed.Unsupported } ?: clean.first()
     }
 
     /** Forgets any open question and detaches the screen. A running timer is left running. */
@@ -201,6 +220,10 @@ class CommandEngine(
         is Command.DebugLmExec -> executeLmOutput(command.rawAction)
         Command.GoBack -> goBack()
         is Command.Scroll -> scrollScreen(command.down)
+        Command.CheckIr -> checkIr()
+        is Command.SetTvBrand -> setTvBrand(command.brand)
+        is Command.SendTvIr -> sendTvIr(command)
+        is Command.SendRawIr -> sendRawIr(command)
     }
 
     private fun currentTime(): EngineReply {
@@ -585,6 +608,48 @@ class CommandEngine(
         return executeLmOutput(raw)
     }
 
+    // ---------------------------------------------------------------- IR blaster
+
+    private fun checkIr(): EngineReply {
+        val controller = ir ?: return failed("IR control isn't available on this device.")
+        return if (controller.hasEmitter) {
+            ok("IR blaster is ready. Default TV brand: ${controller.defaultBrand}.")
+        } else {
+            failed("This phone doesn't have a built-in IR blaster. You can still control a remote app using app control.")
+        }
+    }
+
+    private fun setTvBrand(rawBrand: String): EngineReply {
+        val controller = ir ?: return failed("IR control isn't available on this device.")
+        val normalized = IrCodes.normalizeBrand(rawBrand)
+            ?: return failed("I don't have built-in TV codes for "$rawBrand" yet. Supported brands: ${IrCodes.supportedBrands.joinToString(", ")}.")
+        controller.defaultBrand = normalized
+        return ok("Default TV brand set to $normalized.")
+    }
+
+    private fun sendTvIr(command: Command.SendTvIr): EngineReply {
+        val controller = ir ?: return failed("IR control isn't available on this device.")
+        val brand = command.brand ?: controller.defaultBrand
+        val signal = IrCodes.tvSignal(brand, command.action)
+            ?: return failed("No IR code for $brand TV ${command.action.spoken}.")
+        return when (val result = controller.transmit(signal)) {
+            IrResult.Sent -> ok("Sent ${brand.replaceFirstChar { it.uppercase() }} TV ${command.action.spoken}.")
+            IrResult.NoEmitter -> failed("This phone doesn't have a built-in IR blaster.")
+            is IrResult.Failed -> failed("Couldn't send IR signal (${result.reason}).")
+        }
+    }
+
+    private fun sendRawIr(command: Command.SendRawIr): EngineReply {
+        val controller = ir ?: return failed("IR control isn't available on this device.")
+        val signal = IrCodes.parseRaw(command.frequencyHz, command.pattern)
+            ?: return failed("Invalid IR pattern. Use frequency 20000-60000 Hz and positive microsecond pulses.")
+        return when (val result = controller.transmit(signal)) {
+            IrResult.Sent -> ok("Sent raw IR signal (${signal.frequencyHz} Hz, ${signal.pattern.size} pulses).")
+            IrResult.NoEmitter -> failed("This phone doesn't have a built-in IR blaster.")
+            is IrResult.Failed -> failed("Couldn't send IR signal (${result.reason}).")
+        }
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private fun ok(text: String, spoken: String = text) = EngineReply(Outcome.SUCCESS, text, spoken)
@@ -632,6 +697,7 @@ class CommandEngine(
             "\u2022 Dates: \"what day is it in 10 days\", \"how many days until Christmas\"\n" +
             "\u2022 Chance: \"flip a coin\", \"roll a die\", \"pick a number between 1 and 10\"\n" +
             "\u2022 Apps: \"open calculator\", \"read screen\", \"tap Play\", \"type hello\"\n" +
+            "\u2022 IR remote: \"check ir\", \"set tv brand to lg\", \"tv power\", \"tv volume up\", \"mute tv\"\n" +
             "\u2022 Voice: \"mute\", \"unmute\", \"speak faster\", \"speak slower\""
 
         const val HELP_SPOKEN =
