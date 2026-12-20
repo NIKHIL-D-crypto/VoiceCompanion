@@ -42,6 +42,10 @@ internal sealed class Command {
     data class DebugLmExec(val rawAction: String) : Command()
     object GoBack : Command()
     data class Scroll(val down: Boolean) : Command()
+    object CheckIr : Command()
+    data class SetTvBrand(val brand: String) : Command()
+    data class SendTvIr(val action: IrAction, val brand: String? = null) : Command()
+    data class SendRawIr(val frequencyHz: Int, val pattern: String) : Command()
 }
 
 internal sealed class Parsed {
@@ -277,6 +281,45 @@ internal object CommandParser {
     )
     private val openAppBare = Regex("^(?:open|launch)(?: (?:an?|the) app)?$", ignoreCase)
 
+    private val checkIr = Regex(
+        "^(?:check|test)(?: my| the)? ir(?: blaster)?$|^ir status$|" +
+            "^(?:do i have|does(?: my| this)? phone have|has)(?: an?)? ir(?: blaster| emitter)?$",
+    )
+    private val setTvBrand = Regex(
+        "^(?:(?:set|change)(?: my| the)? tv(?: brand)?(?: to)?|my tv is) (?:a )?([a-z0-9]+)(?: tv)?$|" +
+            "^use (?:a )?([a-z0-9]+) tv$",
+    )
+    private val irRaw = Regex("^ir raw (\d+) (.+)$", ignoreCase)
+    private val tvBrandPrefix = "(?:(samsung|lg|sony) )?"
+    private val tvPower = Regex(
+        "^(?:(?:turn|switch) (?:on|off)(?: the| my)? ${tvBrandPrefix}tv|" +
+            "(?:turn|switch)(?: the| my)? ${tvBrandPrefix}tv (?:on|off)|" +
+            "${tvBrandPrefix}tv (?:power|on|off))$",
+    )
+    private val tvVolUp = Regex(
+        "^(?:${tvBrandPrefix}tv (?:volume up|vol up|louder)|" +
+            "(?:volume up|vol up|turn up(?: the)? volume|increase(?: the)? volume) (?:on )?(?:the |my )?${tvBrandPrefix}tv)$",
+    )
+    private val tvVolDown = Regex(
+        "^(?:${tvBrandPrefix}tv (?:volume down|vol down|quieter|lower)|" +
+            "(?:volume down|vol down|turn down(?: the)? volume|decrease(?: the)? volume|lower(?: the)? volume) (?:on )?(?:the |my )?${tvBrandPrefix}tv)$",
+    )
+    private val tvMute = Regex(
+        "^(?:${tvBrandPrefix}tv (?:mute|unmute)|(?:mute|unmute)(?: the| my)? ${tvBrandPrefix}tv)$",
+    )
+    private val tvChUp = Regex(
+        "^(?:${tvBrandPrefix}tv (?:channel up|ch up|next channel)|" +
+            "(?:channel up|ch up|next channel) (?:on )?(?:the |my )?${tvBrandPrefix}tv)$",
+    )
+    private val tvChDown = Regex(
+        "^(?:${tvBrandPrefix}tv (?:channel down|ch down|previous channel|prev channel)|" +
+            "(?:channel down|ch down|previous channel|prev channel) (?:on )?(?:the |my )?${tvBrandPrefix}tv)$",
+    )
+    private val tvInput = Regex(
+        "^(?:${tvBrandPrefix}tv (?:input|source|hdmi)|" +
+            "(?:change|switch)(?: the| my)? ${tvBrandPrefix}tv (?:input|source))$",
+    )
+
     const val CALC_HINT = "I couldn't understand that sum. Try something like \"calculate 12 times 5\"."
 
     // ---------------------------------------------------------------- parsing
@@ -311,6 +354,7 @@ internal object CommandParser {
         parseDates(norm)?.let { return it }
         parseRandom(norm)?.let { return it }
         parseLmDebug(cleaned)?.let { return it }
+        parseIr(cleaned, norm)?.let { return it }
         parseScreenControl(cleaned, norm)?.let { return it }
         parseOpenApp(cleaned)?.let { return it }
 
@@ -518,6 +562,32 @@ internal object CommandParser {
             if (text.isEmpty()) return Parsed.Invalid("What should I type?")
             return Parsed.Ok(Command.TypeText(text, null))
         }
+        return null
+    }
+
+    private fun parseIr(cleaned: String, norm: String): Parsed? {
+        if (checkIr.matches(norm)) return Parsed.Ok(Command.CheckIr)
+        irRaw.matchEntire(cleaned)?.let { m ->
+            val freq = m.groupValues[1].toIntOrNull()
+                ?: return Parsed.Invalid("Invalid IR frequency. Try: ir raw 38000 9000,4500,560,560")
+            return Parsed.Ok(Command.SendRawIr(freq, m.groupValues[2].trim()))
+        }
+        setTvBrand.matchEntire(norm)?.let { m ->
+            val brand = m.groupValues[1].ifEmpty { m.groupValues[2] }
+            return Parsed.Ok(Command.SetTvBrand(brand))
+        }
+        fun tvMatch(regex: Regex, action: IrAction): Parsed? {
+            val m = regex.matchEntire(norm) ?: return null
+            val brand = m.groupValues.drop(1).firstOrNull { it.isNotEmpty() }
+            return Parsed.Ok(Command.SendTvIr(action, brand))
+        }
+        tvMatch(tvPower, IrAction.POWER)?.let { return it }
+        tvMatch(tvVolUp, IrAction.VOLUME_UP)?.let { return it }
+        tvMatch(tvVolDown, IrAction.VOLUME_DOWN)?.let { return it }
+        tvMatch(tvMute, IrAction.MUTE)?.let { return it }
+        tvMatch(tvChUp, IrAction.CHANNEL_UP)?.let { return it }
+        tvMatch(tvChDown, IrAction.CHANNEL_DOWN)?.let { return it }
+        tvMatch(tvInput, IrAction.INPUT)?.let { return it }
         return null
     }
 

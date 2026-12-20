@@ -243,4 +243,32 @@ class AppControlTest {
         assertEquals(Outcome.SUCCESS, confirm.outcome)
         assertEquals(listOf("clickLabel:Play", "clickId:3"), ui.actions)
     }
+
+    @Test fun picksFirstRecognizedSpeechHypothesis() {
+        val engine = engineWith(ui = FakeUiController())
+        assertEquals(
+            "tap 2",
+            engine.pickBestTranscript(listOf("tab 2", "tap 2", "top 2")),
+        )
+        assertEquals(
+            "read screen",
+            engine.pickBestTranscript(listOf("red screen", "read screen")),
+        )
+        assertEquals(
+            "hello world",
+            engine.pickBestTranscript(listOf("hello world", "something else")),
+        )
+    }
+
+    @Test fun humanizesRemoteAppResourceIdsAndSkipsGenericContainers() {
+        assertEquals("Power", humanizeViewId("com.ir.remote:id/btn_power"))
+        assertEquals("Vol up", humanizeViewId("com.ir.remote:id/vol_up_btn"))
+        assertEquals("Channel Down", humanizeViewId("com.ir.remote:id/icChannelDown"))
+        assertEquals("Mute", humanizeViewId("com.ir.remote:id/mute"))
+        assertEquals("Add", humanizeViewId("com.notes:id/fab_add"))
+        assertEquals(null, humanizeViewId("com.ir.remote:id/container"))
+        assertEquals(null, humanizeViewId("com.ir.remote:id/root_layout"))
+        assertEquals(null, humanizeViewId(""))
+        assertEquals(null, humanizeViewId(null))
+    }
 }

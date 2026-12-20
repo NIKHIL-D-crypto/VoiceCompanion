@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
             settings = settings,
             apps = AndroidAppController(applicationContext),
             ui = AndroidUiController(applicationContext),
+            ir = AndroidIrController(applicationContext),
         )
         tts = TextToSpeech(this) { status ->
             ttsReady = status == TextToSpeech.SUCCESS
@@ -206,7 +207,8 @@ private fun CompanionScreen(
                 Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
-                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                    if (onDeviceMode) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 }
             )
         }
@@ -250,8 +252,8 @@ private fun CompanionScreen(
                 }
                 override fun onResults(results: Bundle?) {
                     listening = false
-                    val result = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()
+                    val candidates = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                    val result = engine.pickBestTranscript(candidates)
                     if (result.isNullOrBlank()) {
                         status = "No speech detected. Tap Talk and try again."
                     } else {
