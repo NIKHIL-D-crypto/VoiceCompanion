@@ -58,6 +58,7 @@ class CompanionAccessibilityService : AccessibilityService() {
             settings = settings,
             apps = AndroidAppController(applicationContext),
             ui = AndroidUiController(applicationContext),
+            ir = AndroidIrController(applicationContext),
         )
         tts = TextToSpeech(this) { status ->
             ttsReady = status == TextToSpeech.SUCCESS
