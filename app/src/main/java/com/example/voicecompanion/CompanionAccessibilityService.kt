@@ -15,6 +15,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -23,11 +24,14 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import com.example.voicecompanion.engine.CommandEngine
+import com.example.voicecompanion.engine.Outcome
 import com.example.voicecompanion.engine.UiActionResult
 import com.example.voicecompanion.engine.UiController
 import com.example.voicecompanion.engine.UiElement
+import com.example.voicecompanion.engine.humanizeViewId
 import java.time.Clock
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Reads interactive elements on the active screen, performs click/type/navigation actions,
@@ -89,34 +93,86 @@ class CompanionAccessibilityService : AccessibilityService() {
         val wm = getSystemService(WINDOW_SERVICE) as? WindowManager ?: return
         windowManager = wm
 
+        val sizePx = dp(56)
+        val dm = resources.displayMetrics
+        val params = WindowManager.LayoutParams(
+            sizePx,
+            sizePx,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (dm.widthPixels - sizePx - dp(12)).coerceAtLeast(0)
+            y = (dm.heightPixels / 2 - sizePx / 2).coerceAtLeast(0)
+        }
+
         val button = TextView(this).apply {
             text = "Talk"
             setTextColor(Color.WHITE)
             textSize = 13f
             gravity = Gravity.CENTER
             background = pillDrawable(Color.parseColor("#293A70"))
-            width = dp(56)
-            height = dp(56)
             elevation = dp(6).toFloat()
             contentDescription = "Voice Companion Talk"
             setOnClickListener { toggleListening() }
-            setOnLongClickListener {
+        }
+
+        val dragSlop = dp(8)
+        var startX = 0
+        var startY = 0
+        var startRawX = 0f
+        var startRawY = 0f
+        var dragging = false
+        var longPressed = false
+        val hideRunnable = Runnable {
+            if (!dragging) {
+                longPressed = true
                 removeOverlay()
                 toast("Floating Talk hidden. Toggle App Control off/on to restore.")
-                true
             }
         }
 
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            x = dp(12)
-            y = 0
+        button.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = params.x
+                    startY = params.y
+                    startRawX = event.rawX
+                    startRawY = event.rawY
+                    dragging = false
+                    longPressed = false
+                    v.removeCallbacks(hideRunnable)
+                    v.postDelayed(hideRunnable, 650L)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - startRawX).toInt()
+                    val dy = (event.rawY - startRawY).toInt()
+                    if (!dragging && (abs(dx) > dragSlop || abs(dy) > dragSlop)) {
+                        dragging = true
+                        v.removeCallbacks(hideRunnable)
+                    }
+                    if (dragging) {
+                        val maxX = (resources.displayMetrics.widthPixels - sizePx).coerceAtLeast(0)
+                        val maxY = (resources.displayMetrics.heightPixels - sizePx).coerceAtLeast(0)
+                        params.x = (startX + dx).coerceIn(0, maxX)
+                        params.y = (startY + dy).coerceIn(0, maxY)
+                        runCatching { wm.updateViewLayout(v, params) }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    v.removeCallbacks(hideRunnable)
+                    if (!dragging && !longPressed) v.performClick()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    v.removeCallbacks(hideRunnable)
+                    true
+                }
+                else -> false
+            }
         }
 
         runCatching {
@@ -163,7 +219,8 @@ class CompanionAccessibilityService : AccessibilityService() {
             recognizer.startListening(
                 Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                 },
             )
         }
@@ -191,13 +248,20 @@ class CompanionAccessibilityService : AccessibilityService() {
             }
             override fun onResults(results: Bundle?) {
                 setListeningUi(false)
-                val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                val engine = overlayEngine ?: return
+                val candidates = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                val spoken = engine.pickBestTranscript(candidates)
                 if (spoken.isNullOrBlank()) {
                     toast("No speech detected.")
                     return
                 }
-                val reply = overlayEngine?.handle(spoken) ?: return
-                toast(reply.text)
+                val reply = engine.handle(spoken)
+                val toastText = if (reply.outcome == Outcome.SUCCESS) {
+                    reply.text
+                } else {
+                    "Heard \"$spoken\": ${reply.text}"
+                }
+                toast(toastText)
                 val settings = overlaySettings
                 if (ttsReady && settings?.voiceReplies != false) {
                     if (settings != null) tts?.setSpeechRate(settings.speechRate)
@@ -365,6 +429,17 @@ class CompanionAccessibilityService : AccessibilityService() {
             val childText = child.text?.toString()?.trim()?.ifEmpty { null }
                 ?: child.contentDescription?.toString()?.trim()?.ifEmpty { null }
             if (childText != null) return childText
+        }
+        // Fallback for icon-only buttons (common in TV/AC remote apps): read viewIdResourceName.
+        humanizeViewId(node.viewIdResourceName)?.let { return it }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            humanizeViewId(child.viewIdResourceName)?.let { return it }
+        }
+        // Last resort for completely unlabeled clickable ImageButton/ImageView icons.
+        val cls = node.className?.toString().orEmpty()
+        if (node.isClickable && (cls.contains("ImageButton") || cls.contains("ImageView") || cls.endsWith("Button"))) {
+            return "Icon button"
         }
         return null
     }
