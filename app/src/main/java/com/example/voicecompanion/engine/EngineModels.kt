@@ -127,3 +127,30 @@ interface UiController {
     fun scroll(down: Boolean): UiActionResult
     fun openSettings(): Boolean
 }
+
+/**
+ * Turns an Android viewIdResourceName (e.g. "com.tv:id/btn_vol_up" or "com.tv:id/icPowerButton")
+ * into a clean, speakable label ("Vol up", "Power"), or null if it is a generic layout container ID.
+ */
+fun humanizeViewId(rawId: String?): String? {
+    if (rawId.isNullOrBlank()) return null
+    val local = rawId.substringAfter(":id/", rawId).trim()
+    if (local.isEmpty()) return null
+    val spaced = local
+        .replace(Regex("([a-z0-9])([A-Z])"), "$1 $2")
+        .replace('_', ' ')
+        .replace('-', ' ')
+        .trim()
+    val tokens = spaced.split(Regex("\\s+")).filter { it.isNotEmpty() }.toMutableList()
+    val noiseEdges = setOf("btn", "button", "ic", "icon", "img", "image", "iv", "tv", "fab", "ib", "ll", "rl", "cl")
+    while (tokens.size > 1 && tokens.first().lowercase() in noiseEdges) tokens.removeAt(0)
+    while (tokens.size > 1 && tokens.last().lowercase() in noiseEdges) tokens.removeAt(tokens.lastIndex)
+    val joined = tokens.joinToString(" ").trim()
+    if (joined.isEmpty()) return null
+    val genericContainers = setOf(
+        "content", "root", "container", "layout", "wrapper", "frame",
+        "parent", "main", "view", "item", "root layout", "main layout",
+    )
+    if (joined.lowercase() in genericContainers) return null
+    return joined.replaceFirstChar { it.uppercase() }
+}
