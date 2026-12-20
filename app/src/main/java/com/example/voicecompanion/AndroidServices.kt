@@ -3,9 +3,13 @@ package com.example.voicecompanion
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.ConsumerIrManager
 import android.os.Build
 import com.example.voicecompanion.engine.AppLaunchResult
 import com.example.voicecompanion.engine.AppLauncher
+import com.example.voicecompanion.engine.IrController
+import com.example.voicecompanion.engine.IrResult
+import com.example.voicecompanion.engine.IrSignal
 import com.example.voicecompanion.engine.Note
 import com.example.voicecompanion.engine.NoteCodec
 import com.example.voicecompanion.engine.NoteStore
@@ -73,6 +77,28 @@ class PrefsSettings(context: Context) : Settings {
             field = value.coerceIn(Settings.MIN_SPEECH_RATE, Settings.MAX_SPEECH_RATE)
             prefs.edit().putFloat("speech_rate", field).apply()
         }
+}
+
+/** Transmits IR patterns through Android's device-wide ConsumerIrManager. */
+class AndroidIrController(context: Context) : IrController {
+    private val manager =
+        context.getSystemService(Context.CONSUMER_IR_SERVICE) as? ConsumerIrManager
+
+    override val hasEmitter: Boolean
+        get() = manager?.hasIrEmitter() == true
+
+    override var defaultBrand: String = "samsung"
+
+    override fun transmit(signal: IrSignal): IrResult {
+        val ir = manager ?: return IrResult.NoEmitter
+        if (!ir.hasIrEmitter()) return IrResult.NoEmitter
+        return runCatching {
+            ir.transmit(signal.frequencyHz, signal.pattern)
+            IrResult.Sent
+        }.getOrElse { error ->
+            IrResult.Failed(error.message ?: error.javaClass.simpleName)
+        }
+    }
 }
 
 /**
