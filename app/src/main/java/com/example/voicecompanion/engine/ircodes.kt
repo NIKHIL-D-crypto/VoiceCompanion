@@ -151,7 +151,7 @@ object IrCodes {
     /** Parses a raw carrier frequency and comma/space-separated microsecond pulse list. */
     fun parseRaw(frequencyHz: Int, rawPattern: String): IrSignal? {
         if (frequencyHz !in 20_000..60_000) return null
-        val parts = rawPattern.trim().split(Regex("[,\s]+")).filter { it.isNotEmpty() }
+        val parts = rawPattern.trim().split(Regex("[,\\s]+")).filter { it.isNotEmpty() }
         if (parts.size < 2 || parts.size > 512) return null
         val pulses = IntArray(parts.size)
         for (i in parts.indices) {

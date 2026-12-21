@@ -289,7 +289,7 @@ internal object CommandParser {
         "^(?:(?:set|change)(?: my| the)? tv(?: brand)?(?: to)?|my tv is) (?:a )?([a-z0-9]+)(?: tv)?$|" +
             "^use (?:a )?([a-z0-9]+) tv$",
     )
-    private val irRaw = Regex("^ir raw (\d+) (.+)$", ignoreCase)
+    private val irRaw = Regex("^ir raw (\\d+) (.+)$", ignoreCase)
     private val tvBrandPrefix = "(?:(samsung|lg|sony|xiaomi|xiomi|mi|redmi) )?"
     private val tvPower = Regex(
         "^(?:(?:turn|switch) (?:on|off)(?: the| my)? ${tvBrandPrefix}tv|" +
